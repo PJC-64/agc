@@ -6,10 +6,27 @@ import shutil
 import subprocess
 import sys
 import textwrap
-from typing import List, Optional, Set
+from typing import List, Optional, Set, Tuple
 
 from agc.model import Conversation, TranscriptTurn
 from agc.storage import AntigravityStorage, find_antigravity_executable
+
+
+def safe_addstr(win: curses.window, y: int, x: int, text: str, attr: int = 0) -> None:
+    """Safely write text to a curses window without crashing on boundary or corner errors."""
+    try:
+        max_y, max_x = win.getmaxyx()
+        if y < 0 or y >= max_y or x < 0 or x >= max_x:
+            return
+        max_len = max_x - x
+        # Bottom-right corner character in curses triggers a scroll or returns ERR
+        if y == max_y - 1:
+            max_len = max(0, max_len - 1)
+        if max_len <= 0:
+            return
+        win.addstr(y, x, text[:max_len], attr)
+    except (curses.error, Exception):
+        pass
 
 
 class AGCApp:
@@ -67,54 +84,73 @@ class AGCApp:
         curses.wrapper(self._main_loop)
 
     def _init_colors(self) -> None:
-        """Initialize color pairs."""
-        curses.start_color()
-        curses.use_default_colors()
+        """Initialize color pairs safely."""
         try:
             curses.curs_set(0)
         except Exception:
             pass
 
-        # Pair definitions: (Pair ID, Foreground, Background)
-        # 1: Header / Banner (White on Blue or Cyan)
-        curses.init_pair(1, curses.COLOR_WHITE, curses.COLOR_BLUE)
-        # 2: Highlighted row (Black on Cyan)
-        curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_CYAN)
-        # 3: Selected checkbox (Yellow bold)
-        curses.init_pair(3, curses.COLOR_YELLOW, -1)
-        # 4: Highlighted selected checkbox (Yellow on Cyan)
-        curses.init_pair(4, curses.COLOR_YELLOW, curses.COLOR_CYAN)
-        # 5: Borders / Dividers (Blue or Cyan)
-        curses.init_pair(5, curses.COLOR_CYAN, -1)
-        # 6: Status / Success (Green)
-        curses.init_pair(6, curses.COLOR_GREEN, -1)
-        # 7: Warning / Delete (Red bold)
-        curses.init_pair(7, curses.COLOR_RED, -1)
-        # 8: Subdued / Dim text
-        curses.init_pair(8, curses.COLOR_WHITE, -1)
-        # 9: User message tag (Cyan bold)
-        curses.init_pair(9, curses.COLOR_CYAN, -1)
-        # 10: Assistant message tag (Green bold)
-        curses.init_pair(10, curses.COLOR_GREEN, -1)
-        # 11: Tool call tag (Yellow)
-        curses.init_pair(11, curses.COLOR_YELLOW, -1)
-        # 12: Dialog Box (White on Dark Gray/Red)
-        curses.init_pair(12, curses.COLOR_WHITE, curses.COLOR_MAGENTA)
+        if not curses.has_colors():
+            return
+
+        try:
+            curses.start_color()
+        except Exception:
+            return
+
+        has_default = False
+        try:
+            curses.use_default_colors()
+            has_default = True
+        except Exception:
+            has_default = False
+
+        bg = -1 if has_default else curses.COLOR_BLACK
+
+        pairs = [
+            (1, curses.COLOR_WHITE, curses.COLOR_BLUE),
+            (2, curses.COLOR_BLACK, curses.COLOR_CYAN),
+            (3, curses.COLOR_YELLOW, bg),
+            (4, curses.COLOR_YELLOW, curses.COLOR_CYAN),
+            (5, curses.COLOR_CYAN, bg),
+            (6, curses.COLOR_GREEN, bg),
+            (7, curses.COLOR_RED, bg),
+            (8, curses.COLOR_WHITE, bg),
+            (9, curses.COLOR_CYAN, bg),
+            (10, curses.COLOR_GREEN, bg),
+            (11, curses.COLOR_YELLOW, bg),
+            (12, curses.COLOR_WHITE, curses.COLOR_MAGENTA),
+        ]
+        for pair_id, fg, bground in pairs:
+            try:
+                curses.init_pair(pair_id, fg, bground)
+            except Exception:
+                pass
 
     def _main_loop(self, stdscr: curses.window) -> None:
         self._init_colors()
-        stdscr.keypad(True)
-        stdscr.timeout(100)  # non-blocking with 100ms refresh
+        try:
+            stdscr.keypad(True)
+            stdscr.timeout(100)  # non-blocking with 100ms refresh
+        except Exception:
+            pass
 
         self.load_data()
         self.status_message = f"Ready. {len(self.conversations)} conversation(s) loaded."
 
         while True:
-            max_y, max_x = stdscr.getmaxyx()
-            if max_y < 12 or max_x < 40:
-                stdscr.clear()
-                stdscr.addstr(0, 0, "Terminal window too small.", curses.A_BOLD)
-                stdscr.refresh()
+            try:
+                max_y, max_x = stdscr.getmaxyx()
+            except Exception:
+                break
+
+            if max_y < 10 or max_x < 30:
+                try:
+                    stdscr.clear()
+                    safe_addstr(stdscr, 0, 0, "Window too small.", curses.A_BOLD)
+                    stdscr.refresh()
+                except Exception:
+                    pass
                 ch = stdscr.getch()
                 if ch in (ord('q'), ord('Q'), 27):
                     break
@@ -129,8 +165,11 @@ class AGCApp:
             if ch in (ord('q'), ord('Q')):
                 break
             elif ch == curses.KEY_RESIZE:
-                curses.update_lines_cols()
-                stdscr.clear()
+                try:
+                    curses.update_lines_cols()
+                    stdscr.clear()
+                except Exception:
+                    pass
             elif ch in (curses.KEY_UP, ord('k'), ord('K')):
                 self._move_cursor(-1, max_y)
             elif ch in (curses.KEY_DOWN, ord('j'), ord('J')):
@@ -158,13 +197,13 @@ class AGCApp:
                 self._view_transcript(stdscr)
             elif ch in (ord('d'), ord('D'), curses.KEY_DC):  # Delete conversation(s)
                 self._confirm_and_delete(stdscr)
-            elif ch == ord('/'):  # Search
-                self._prompt_search(stdscr, max_y, max_x)
             elif ch in (ord('s'), ord('S')):  # Toggle subagents visibility
                 self.show_subagents = not self.show_subagents
                 self.apply_filter()
                 state_str = "visible" if self.show_subagents else "hidden"
-                self.status_message = f"Subagent sessions {state_str} ({len(self.filtered_conversations)} conversations shown)."
+                self.status_message = f"Subagents {state_str} ({len(self.filtered_conversations)} conversations shown)."
+            elif ch == ord('/'):  # Search
+                self._prompt_search(stdscr, max_y, max_x)
             elif ch in (ord('r'), ord('R')):  # Reload
                 self.load_data()
                 self.status_message = f"Refreshed. {len(self.conversations)} conversation(s) found."
@@ -213,18 +252,12 @@ class AGCApp:
             self.status_message = f"Selected all {len(self.selected_ids)} conversation(s)."
 
     def _draw_main_screen(self, stdscr: curses.window, max_y: int, max_x: int) -> None:
-        stdscr.erase()
+        try:
+            stdscr.erase()
+        except Exception:
+            pass
 
-        # Layout allocation:
-        # Line 0: Header
-        # Line 1: Table column headers
-        # Lines 2 to split_y - 1: Main scrollable list (Section 1)
-        # Line split_y: Divider / Section 2 Title
-        # Lines split_y + 1 to max_y - 3: Extended summary pane (Section 2)
-        # Line max_y - 2: Status line
-        # Line max_y - 1: Shortcuts footer
-
-        split_y = max(5, int(max_y * 0.55))
+        split_y = max(4, int(max_y * 0.52))
         list_height = split_y - 2
         details_height = (max_y - 2) - (split_y + 1)
 
@@ -236,44 +269,38 @@ class AGCApp:
 
         # 1. Header Bar
         header_text = " AGC — Antigravity Conversations Manager "
-        sel_text = f"[{len(self.selected_ids)} selected] " if self.selected_ids else ""
+        sel_text = f"[{len(self.selected_ids)} sel] " if self.selected_ids else ""
         count_text = f"{len(self.filtered_conversations)}/{len(self.conversations)} "
         if self.search_query:
             count_text = f"Filter: '{self.search_query}' ({count_text.strip()}) "
         
-        stdscr.attron(curses.color_pair(1) | curses.A_BOLD)
-        stdscr.addstr(0, 0, " " * max_x)
-        stdscr.addstr(0, 1, header_text)
+        safe_addstr(stdscr, 0, 0, " " * max_x, curses.color_pair(1) | curses.A_BOLD)
+        safe_addstr(stdscr, 0, 1, header_text, curses.color_pair(1) | curses.A_BOLD)
         right_info = f"{sel_text}{count_text}"
         if len(right_info) < max_x - len(header_text) - 2:
-            stdscr.addstr(0, max_x - len(right_info) - 1, right_info)
-        stdscr.attroff(curses.color_pair(1) | curses.A_BOLD)
+            safe_addstr(stdscr, 0, max_x - len(right_info) - 1, right_info, curses.color_pair(1) | curses.A_BOLD)
 
         # 2. Main List Columns (Line 1)
         col_hdr = f" {'SEL':4} {'ID':10} {'LAST UPDATED':17} {'SUMMARY'}"
-        stdscr.attron(curses.A_BOLD | curses.A_UNDERLINE)
-        stdscr.addstr(1, 0, (col_hdr + " " * max_x)[:max_x])
-        stdscr.attroff(curses.A_BOLD | curses.A_UNDERLINE)
+        safe_addstr(stdscr, 1, 0, (col_hdr + " " * max_x)[:max_x], curses.A_BOLD | curses.A_UNDERLINE)
 
         # 3. Main List Rows (Section 1)
         for i in range(list_height):
             item_idx = self.scroll_offset + i
             row_y = 2 + i
             if item_idx >= len(self.filtered_conversations):
-                stdscr.addstr(row_y, 0, " " * max_x)
+                safe_addstr(stdscr, row_y, 0, " " * max_x)
                 continue
 
             conv = self.filtered_conversations[item_idx]
             is_cursor = (item_idx == self.cursor_idx)
             is_selected = (conv.id in self.selected_ids)
 
-            # Checkbox
             cb_str = "[✓]" if is_selected else "[ ]"
             short_id = conv.short_id
             date_str = conv.formatted_date
             summary = conv.one_line_summary
 
-            # Remaining width for summary
             prefix_len = 1 + 5 + 11 + 18
             avail_summary_len = max(0, max_x - prefix_len - 1)
             summary_disp = summary[:avail_summary_len]
@@ -282,18 +309,13 @@ class AGCApp:
             row_text = (row_text + " " * max_x)[:max_x]
 
             if is_cursor:
-                stdscr.attron(curses.color_pair(2) | curses.A_BOLD)
-                stdscr.addstr(row_y, 0, row_text)
+                safe_addstr(stdscr, row_y, 0, row_text, curses.color_pair(2) | curses.A_BOLD)
                 if is_selected:
-                    stdscr.attron(curses.color_pair(4) | curses.A_BOLD)
-                    stdscr.addstr(row_y, 1, cb_str)
-                stdscr.attroff(curses.color_pair(2) | curses.A_BOLD)
+                    safe_addstr(stdscr, row_y, 1, cb_str, curses.color_pair(4) | curses.A_BOLD)
             else:
-                stdscr.addstr(row_y, 0, row_text)
+                safe_addstr(stdscr, row_y, 0, row_text, curses.A_NORMAL)
                 if is_selected:
-                    stdscr.attron(curses.color_pair(3) | curses.A_BOLD)
-                    stdscr.addstr(row_y, 1, cb_str)
-                    stdscr.attroff(curses.color_pair(3) | curses.A_BOLD)
+                    safe_addstr(stdscr, row_y, 1, cb_str, curses.color_pair(3) | curses.A_BOLD)
 
         # 4. Section 2 Divider
         highlighted_conv = (
@@ -306,14 +328,12 @@ class AGCApp:
             if highlighted_conv.step_count:
                 div_title += f"({highlighted_conv.step_count:,} steps) "
 
-        stdscr.attron(curses.color_pair(5) | curses.A_BOLD)
         div_bar = f"─" * 4 + f" {div_title} "
         if len(div_bar) < max_x:
             div_bar += "─" * (max_x - len(div_bar))
         else:
             div_bar = div_bar[:max_x]
-        stdscr.addstr(split_y, 0, div_bar)
-        stdscr.attroff(curses.color_pair(5) | curses.A_BOLD)
+        safe_addstr(stdscr, split_y, 0, div_bar, curses.color_pair(5) | curses.A_BOLD)
 
         # 5. Section 2: Extended Summary Content
         self._draw_extended_summary(
@@ -321,19 +341,19 @@ class AGCApp:
         )
 
         # 6. Status Bar (Line max_y - 2)
-        stdscr.attron(curses.color_pair(6) if "success" in self.status_message.lower() or "deleted" in self.status_message.lower() else curses.A_NORMAL)
+        stat_attr = curses.color_pair(6) if any(w in self.status_message.lower() for w in ("success", "deleted", "ready")) else curses.A_NORMAL
         stat = f" {self.status_message}"
-        stdscr.addstr(max_y - 2, 0, (stat + " " * max_x)[:max_x])
-        stdscr.attroff(curses.color_pair(6))
+        safe_addstr(stdscr, max_y - 2, 0, (stat + " " * max_x)[:max_x], stat_attr)
 
         # 7. Shortcuts Footer (Line max_y - 1)
         sub_status = "s: Hide Sub" if self.show_subagents else "s: Show Sub"
         shortcuts = f" [↵/e] Run | [v] View | [Space] Select | [a] All | [d] Delete | [{sub_status}] | [/] Find | [q] Quit "
-        stdscr.attron(curses.color_pair(1) | curses.A_BOLD)
-        stdscr.addstr(max_y - 1, 0, (shortcuts + " " * max_x)[:max_x])
-        stdscr.attroff(curses.color_pair(1) | curses.A_BOLD)
+        safe_addstr(stdscr, max_y - 1, 0, (shortcuts + " " * max_x)[:max_x - 1], curses.color_pair(1) | curses.A_BOLD)
 
-        stdscr.refresh()
+        try:
+            stdscr.refresh()
+        except Exception:
+            pass
 
     def _draw_extended_summary(
         self,
@@ -347,17 +367,16 @@ class AGCApp:
         if height <= 0:
             return
 
-        # Clear area
         for i in range(height):
-            stdscr.addstr(start_y + i, 0, " " * max_x)
+            safe_addstr(stdscr, start_y + i, 0, " " * max_x)
 
         if not conv:
-            stdscr.addstr(start_y, 2, "No conversation selected.", curses.A_DIM)
+            safe_addstr(stdscr, start_y, 2, "No conversation selected.", curses.A_DIM)
             return
 
-        lines: List[Tuple[str, int]] = []  # (text, attr)
+        lines: List[Tuple[str, int]] = []
 
-        # Metadata line 1: Full ID & timestamps
+        # Metadata
         lines.append((f"UUID:        {conv.id}", curses.A_BOLD))
         lines.append((f"Updated:     {conv.formatted_date}    Steps: {conv.step_count:,}    Status: {conv.status or 'IDLE'}", curses.A_NORMAL))
         
@@ -374,7 +393,6 @@ class AGCApp:
                 art_str += f" (+{len(conv.artifacts) - 6} more)"
             lines.append((f"Artifacts:   {art_str}", curses.color_pair(9)))
 
-        # Title / Description
         if conv.title and conv.title != conv.one_line_summary:
             lines.append((f"Title:       {conv.title}", curses.A_BOLD))
 
@@ -409,7 +427,6 @@ class AGCApp:
                     lines.append(("  [...]", curses.A_DIM))
                     break
 
-        # Render with scroll offset
         max_scroll = max(0, len(lines) - height)
         self.details_scroll_offset = min(self.details_scroll_offset, max_scroll)
 
@@ -419,39 +436,48 @@ class AGCApp:
                 break
             txt, attr = lines[idx]
             disp = (txt + " " * max_x)[:max_x - 1]
+            safe_addstr(stdscr, start_y + i, 1, disp, attr)
+
+    def _prompt_search(self, stdscr: curses.window, max_y: int, max_x: int) -> None:
+        """Inline interactive search loop with live filtering."""
+        buffer = self.search_query
+        try:
+            curses.curs_set(1)
+        except Exception:
+            pass
+
+        while True:
+            prompt_str = f" Search: {buffer}_"
+            safe_addstr(stdscr, max_y - 2, 0, (prompt_str + " " * max_x)[:max_x], curses.color_pair(2) | curses.A_BOLD)
             try:
-                stdscr.addstr(start_y + i, 1, disp, attr)
+                stdscr.refresh()
             except Exception:
                 pass
 
-    def _prompt_search(self, stdscr: curses.window, max_y: int, max_x: int) -> None:
-        """Inline interactive search bar."""
-        curses.echo()
-        curses.curs_set(1)
-        prompt_bar = " Search conversations: "
-        stdscr.attron(curses.color_pair(2) | curses.A_BOLD)
-        stdscr.addstr(max_y - 2, 0, (prompt_bar + " " * max_x)[:max_x])
-        stdscr.attroff(curses.color_pair(2) | curses.A_BOLD)
-        stdscr.refresh()
+            ch = stdscr.getch()
+            if ch in (10, 13, curses.KEY_ENTER):  # Enter: confirm
+                self.search_query = buffer.strip()
+                self.apply_filter()
+                self.status_message = f"Filter: '{self.search_query}' ({len(self.filtered_conversations)} matching)" if self.search_query else "Filter cleared."
+                break
+            elif ch == 27:  # Esc: cancel
+                self.search_query = ""
+                self.apply_filter()
+                self.status_message = "Search cancelled."
+                break
+            elif ch in (curses.KEY_BACKSPACE, 127, 8):  # Backspace
+                buffer = buffer[:-1]
+                self.search_query = buffer
+                self.apply_filter()
+            elif 32 <= ch <= 126:  # Printable character
+                buffer += chr(ch)
+                self.search_query = buffer
+                self.apply_filter()
 
         try:
-            # Simple line input
-            win = curses.newwin(1, max_x - len(prompt_bar) - 2, max_y - 2, len(prompt_bar))
-            win.keypad(True)
-            query_bytes = win.getstr(0, 0)
-            self.search_query = query_bytes.decode("utf-8", errors="ignore").strip()
-            self.cursor_idx = 0
-            self.scroll_offset = 0
-            self.apply_filter()
-            if self.search_query:
-                self.status_message = f"Found {len(self.filtered_conversations)} conversation(s) matching '{self.search_query}'"
-            else:
-                self.status_message = "Filter cleared."
+            curses.curs_set(0)
         except Exception:
             pass
-        finally:
-            curses.noecho()
-            curses.curs_set(0)
 
     def _execute_conversation(self, stdscr: curses.window) -> None:
         """Launch antigravity CLI with selected conversation."""
@@ -465,9 +491,11 @@ class AGCApp:
             self.status_message = "Error: Neither 'agy' nor 'antigravity' executable found."
             return
 
-        # Suspend curses
-        curses.def_prog_mode()
-        curses.endwin()
+        try:
+            curses.def_prog_mode()
+            curses.endwin()
+        except Exception:
+            pass
 
         cmd = [exe, "--conversation", conv.id]
         print(f"\n=======================================================")
@@ -482,13 +510,13 @@ class AGCApp:
         except Exception as e:
             print(f"\nError running antigravity: {e}")
             input("\nPress Enter to return to agc...")
-        else:
-            # Brief pause or prompt if terminated quickly
+
+        try:
+            curses.reset_prog_mode()
+            curses.curs_set(0)
+        except Exception:
             pass
 
-        # Restore curses
-        curses.reset_prog_mode()
-        curses.curs_set(0)
         self.load_data()
         self.status_message = f"Returned from conversation {conv.short_id}."
 
@@ -509,58 +537,51 @@ class AGCApp:
         max_y, max_x = stdscr.getmaxyx()
         count = len(targets)
         
-        # Center dialog
         box_w = min(max_x - 4, 64)
         box_h = min(max_y - 4, 10 + min(count, 5))
         box_y = max(1, (max_y - box_h) // 2)
         box_x = max(1, (max_x - box_w) // 2)
 
-        dialog = curses.newwin(box_h, box_w, box_y, box_x)
-        dialog.keypad(True)
-        dialog.box()
+        try:
+            dialog = curses.newwin(box_h, box_w, box_y, box_x)
+            dialog.keypad(True)
+            dialog.box()
 
-        # Title
-        title = " PERMANENT DELETION "
-        dialog.attron(curses.color_pair(7) | curses.A_BOLD)
-        dialog.addstr(0, max(2, (box_w - len(title)) // 2), title)
-        dialog.attroff(curses.color_pair(7) | curses.A_BOLD)
+            title = " PERMANENT DELETION "
+            safe_addstr(dialog, 0, max(2, (box_w - len(title)) // 2), title, curses.color_pair(7) | curses.A_BOLD)
 
-        # Message
-        msg = f"Delete {count} conversation{'s' if count > 1 else ''}?"
-        dialog.addstr(2, 3, msg, curses.A_BOLD)
+            msg = f"Delete {count} conversation{'s' if count > 1 else ''}?"
+            safe_addstr(dialog, 2, 3, msg, curses.A_BOLD)
 
-        # List conversation IDs
-        for idx, t in enumerate(targets[:4]):
-            summary_snip = t.one_line_summary[:box_w - 20]
-            dialog.addstr(4 + idx, 3, f"• {t.short_id}: {summary_snip}")
+            for idx, t in enumerate(targets[:4]):
+                summary_snip = t.one_line_summary[:box_w - 20]
+                safe_addstr(dialog, 4 + idx, 3, f"• {t.short_id}: {summary_snip}")
 
-        if count > 4:
-            dialog.addstr(4 + 4, 3, f"  ... and {count - 4} more")
+            if count > 4:
+                safe_addstr(dialog, 4 + 4, 3, f"  ... and {count - 4} more")
 
-        prompt = "Are you sure? This cannot be undone! [y/N]: "
-        dialog.attron(curses.color_pair(7) | curses.A_BOLD)
-        dialog.addstr(box_h - 2, 3, prompt)
-        dialog.attroff(curses.color_pair(7) | curses.A_BOLD)
-        dialog.refresh()
+            prompt = "Are you sure? This cannot be undone! [y/N]: "
+            safe_addstr(dialog, box_h - 2, 3, prompt, curses.color_pair(7) | curses.A_BOLD)
+            dialog.refresh()
 
-        # Wait for key
-        while True:
-            k = dialog.getch()
-            if k in (ord('y'), ord('Y')):
-                # Execute deletion
-                ids_to_delete = [t.id for t in targets]
-                del_count, errors = self.storage.delete_conversations(ids_to_delete)
-                for cid in ids_to_delete:
-                    self.selected_ids.discard(cid)
-                self.load_data()
-                if errors:
-                    self.status_message = f"Deleted {del_count} conversation(s) with warnings: {'; '.join(errors[:2])}"
-                else:
-                    self.status_message = f"Successfully deleted {del_count} conversation(s)."
-                break
-            elif k in (ord('n'), ord('N'), 27, ord('q'), ord('Q')):
-                self.status_message = "Deletion cancelled."
-                break
+            while True:
+                k = dialog.getch()
+                if k in (ord('y'), ord('Y')):
+                    ids_to_delete = [t.id for t in targets]
+                    del_count, errors = self.storage.delete_conversations(ids_to_delete)
+                    for cid in ids_to_delete:
+                        self.selected_ids.discard(cid)
+                    self.load_data()
+                    if errors:
+                        self.status_message = f"Deleted {del_count} conversation(s) with warnings."
+                    else:
+                        self.status_message = f"Successfully deleted {del_count} conversation(s)."
+                    break
+                elif k in (ord('n'), ord('N'), 27, ord('q'), ord('Q')):
+                    self.status_message = "Deletion cancelled."
+                    break
+        except Exception as e:
+            self.status_message = f"Dialog error: {e}"
 
     def _view_transcript(self, stdscr: curses.window) -> None:
         """Scrollable pane displaying full conversation transcript."""
@@ -570,14 +591,12 @@ class AGCApp:
         conv = self.filtered_conversations[self.cursor_idx]
         turns = self.storage.get_transcript_turns(conv.id)
         
-        # Build display lines
         view_lines: List[Tuple[str, int]] = []
         if not turns:
             view_lines.append(("No transcript entries found for this conversation.", curses.A_DIM))
             view_lines.append(("(Transcript file may be empty or not yet created)", curses.A_DIM))
         else:
             for turn in turns:
-                # Turn separator
                 header = f"─── Turn {turn.index + 1} • {turn.role} • {turn.timestamp[:19]} "
                 view_lines.append(("", curses.A_NORMAL))
                 view_lines.append((header + "─" * 40, curses.color_pair(5)))
@@ -602,55 +621,53 @@ class AGCApp:
                     for line in turn.content.splitlines():
                         view_lines.append((f"  {line}", curses.A_DIM))
 
-        # Start viewer scroll near the bottom so the last 24+ lines are immediately visible
         max_y, max_x = stdscr.getmaxyx()
         viewer_height = max_y - 2
         scroll_pos = max(0, len(view_lines) - viewer_height)
 
-        stdscr.erase()
-        stdscr.keypad(True)
+        try:
+            stdscr.erase()
+            stdscr.keypad(True)
+        except Exception:
+            pass
 
         while True:
-            max_y, max_x = stdscr.getmaxyx()
+            try:
+                max_y, max_x = stdscr.getmaxyx()
+            except Exception:
+                break
             viewer_height = max_y - 2
-
-            # Clamp scroll pos
             max_scroll = max(0, len(view_lines) - viewer_height)
             scroll_pos = max(0, min(scroll_pos, max_scroll))
 
             # Header
-            stdscr.attron(curses.color_pair(1) | curses.A_BOLD)
-            stdscr.addstr(0, 0, " " * max_x)
+            safe_addstr(stdscr, 0, 0, " " * max_x, curses.color_pair(1) | curses.A_BOLD)
             title_str = f" Transcript: {conv.short_id} — {conv.one_line_summary} "
-            stdscr.addstr(0, 1, title_str[:max_x - 30])
+            safe_addstr(stdscr, 0, 1, title_str[:max_x - 30], curses.color_pair(1) | curses.A_BOLD)
             pos_info = f"Lines {scroll_pos + 1}-{min(len(view_lines), scroll_pos + viewer_height)} of {len(view_lines)} "
-            stdscr.addstr(0, max_x - len(pos_info) - 1, pos_info)
-            stdscr.attroff(curses.color_pair(1) | curses.A_BOLD)
+            safe_addstr(stdscr, 0, max_x - len(pos_info) - 1, pos_info, curses.color_pair(1) | curses.A_BOLD)
 
             # Content
             for i in range(viewer_height):
                 line_idx = scroll_pos + i
                 row_y = 1 + i
                 if line_idx >= len(view_lines):
-                    stdscr.addstr(row_y, 0, " " * max_x)
+                    safe_addstr(stdscr, row_y, 0, " " * max_x)
                 else:
                     txt, attr = view_lines[line_idx]
-                    disp = (txt + " " * max_x)[:max_x - 1]
-                    try:
-                        stdscr.addstr(row_y, 0, disp, attr)
-                    except Exception:
-                        pass
+                    safe_addstr(stdscr, row_y, 0, (txt + " " * max_x)[:max_x - 1], attr)
 
             # Viewer Footer
             footer_str = " [↑/↓/j/k] Scroll | [PgUp/PgDn] Page | [g/G] Top/Bottom | [e] Resume | [q/Esc] Back "
-            stdscr.attron(curses.color_pair(1) | curses.A_BOLD)
-            stdscr.addstr(max_y - 1, 0, (footer_str + " " * max_x)[:max_x])
-            stdscr.attroff(curses.color_pair(1) | curses.A_BOLD)
+            safe_addstr(stdscr, max_y - 1, 0, (footer_str + " " * max_x)[:max_x - 1], curses.color_pair(1) | curses.A_BOLD)
 
-            stdscr.refresh()
+            try:
+                stdscr.refresh()
+            except Exception:
+                pass
 
             k = stdscr.getch()
-            if k in (ord('q'), ord('Q'), 27):  # Back
+            if k in (ord('q'), ord('Q'), 27):
                 break
             elif k in (curses.KEY_UP, ord('k')):
                 scroll_pos = max(0, scroll_pos - 1)
@@ -665,9 +682,7 @@ class AGCApp:
             elif k in (ord('G'), curses.KEY_END):
                 scroll_pos = max_scroll
             elif k in (ord('e'), ord('E'), ord('\n'), curses.KEY_ENTER):
-                # Execute directly from transcript viewer
                 self._execute_conversation(stdscr)
-                # After return, reload transcript
                 turns = self.storage.get_transcript_turns(conv.id)
                 view_lines.clear()
                 for turn in turns:
