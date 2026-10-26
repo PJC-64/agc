@@ -1,14 +1,14 @@
 # AGC (Antigravity Conversations Manager)
 
-A high-performance Terminal User Interface (TUI) and CLI application to manage, browse, resume, inspect, and delete Google Antigravity (`agy`) conversations.
+A high-performance, single-binary Terminal User Interface (TUI) and CLI application built in **Rust** with [`ratatui`](https://github.com/ratatui-org/ratatui) and `crossterm` to manage, browse, resume, inspect, and delete Google Antigravity (`agy`) conversations.
 
 ---
 
 ## Features
 
 - **Split View Layout**:
-  - **Section 1 (Main Scrollable List)**: Shows conversation UUID (short prefix), last updated date & time (in local timezone), step counts, and a concise 1-line summary.
-  - **Section 2 (Extended Summary Pane)**: Live, synchronized inspection panel for the highlighted conversation showing full UUID, workspace paths, creation/update timestamps, total steps, status, initial user request / task prompt, latest response snippet, and created artifacts.
+  - **Section 1 (Main Scrollable Table)**: Displays conversation short ID (`8-char`), last updated date & time (in local timezone), total step counts, selection checkboxes (`[✓]`), and a concise 1-line summary.
+  - **Section 2 (Extended Summary Pane)**: Live, synchronized inspection panel for the highlighted conversation showing full UUID, workspace directory path, step count, run status, creation/last update timestamps, generated artifacts, initial user request / task prompt, and latest response activity snippets.
 - **Resume / Execute (`Enter` or `e`)**: Seamlessly suspends the TUI and launches `agy --conversation <id>`, handing complete terminal control to the interactive session. On exit, AGC automatically resumes and reloads the conversation state.
 - **Scrollable Transcript Viewer (`v`)**: Full-height interactive viewer displaying parsed conversational turns with role-colored formatting (User in bold cyan, Assistant in green, Tool calls in yellow), auto-scrolling to the most recent messages, with keyboard navigation (`j`/`k`, `PgUp`/`PgDn`, `g`/`G`).
 - **Multi-Selection Deletion (`Space`, `a`, `d`)**:
@@ -42,9 +42,9 @@ A high-performance Terminal User Interface (TUI) and CLI application to manage, 
 
 ---
 
-## Installation & CLI Usage
+## CLI Usage
 
-The executable is installed at `/Users/pjc/bin/agc` (available globally on `$PATH`).
+The compiled standalone binary is installed at `/Users/pjc/bin/agc`.
 
 ```bash
 # Launch interactive TUI
@@ -65,9 +65,13 @@ agc --delete <id1> <id2>... [-y]
 
 ---
 
-## Architecture
+## Python Version Fallback
 
-- **`agc/model.py`**: Clean dataclasses for `Conversation` and `TranscriptTurn` with datetime formatting and heuristic summary extraction.
-- **`agc/storage.py`**: Interacts with `conversation_summaries.db`, `conversations/`, and `brain/<id>`, featuring fast tail-reading for large transcript files and atomic deletion across SQLite and the filesystem.
-- **`agc/ui.py`**: Curses-based terminal interface with color styling, resize handling, modal dialogs, and subprocess handoff.
-- **`agc/cli.py`**: CLI flag parsing and dispatching.
+The original Python version has been preserved in multiple safe locations:
+
+1. **Standalone tarball archive**: `/Users/pjc/Development/agc-python-backup.tar.gz`
+2. **Git tag & branch**: `git checkout python-v1` or `git checkout python-version`
+3. **Subfolder**: Located under [`python/`](file:///Users/pjc/Development/agc/python) within this repository. To run the Python version directly:
+   ```bash
+   python3 /Users/pjc/Development/agc/python/bin/agc
+   ```

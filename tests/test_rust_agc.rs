@@ -1,0 +1,124 @@
+use agc::model::{clean_xml_tags, Conversation};
+use agc::storage::AntigravityStorage;
+use chrono::DateTime;
+use rusqlite::Connection;
+use std::fs::{self, File};
+use std::io::Write;
+
+#[test]
+fn test_clean_xml_tags() {
+    let raw = "<USER_REQUEST>Fix the login issue</USER_REQUEST><ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>";
+    assert_eq!(clean_xml_tags(raw), "Fix the login issue");
+
+    let sub = "<SYSTEM_MESSAGE>[Message] sender=123 content=Review the codebase</SYSTEM_MESSAGE>";
+    assert_eq!(clean_xml_tags(sub), "Review the codebase");
+}
+
+#[test]
+fn test_conversation_model() {
+    let conv = Conversation {
+        id: "bff8864c-4688-44af-a4e6-cf4f18da48e1".to_string(),
+        title: "Rust Porting Strategy".to_string(),
+        preview: String::new(),
+        step_count: 100,
+        last_modified: Some(DateTime::from_timestamp(1729440000, 0).unwrap()),
+        workspace_uris: vec!["file:///Users/pjc/Development".to_string()],
+        status: "IDLE".to_string(),
+        source: String::new(),
+        project_id: String::new(),
+        agent_name: String::new(),
+        parent_id: String::new(),
+        nesting_depth: 0,
+        first_prompt: None,
+        last_prompt: None,
+        last_response: None,
+        artifacts: vec!["plan.md".to_string()],
+        extended_loaded: false,
+    };
+
+    assert_eq!(conv.short_id(), "bff8864c");
+    assert_eq!(conv.one_line_summary(), "Rust Porting Strategy");
+    assert_eq!(conv.clean_workspace(), "/Users/pjc/Development");
+    assert!(!conv.is_subagent());
+}
+
+#[test]
+fn test_storage_crud() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_dir);
+
+    let brain_dir = temp_dir.join("brain");
+    let convs_dir = temp_dir.join("conversations");
+    let db_path = temp_dir.join("conversation_summaries.db");
+    fs::create_dir_all(&brain_dir).unwrap();
+    fs::create_dir_all(&convs_dir).unwrap();
+
+    // Create mock sqlite db
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            step_count INTEGER,
+            last_modified_time datetime,
+            workspace_uris TEXT,
+            status TEXT,
+            source TEXT,
+            project_id TEXT,
+            agent_name TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER
+        );",
+        [],
+    ).unwrap();
+
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (
+            'test-1111-2222', 'Test Task 1', 'Preview 1', 50, '2026-10-24 10:00:00+00:00',
+            '[\"file:///Users/test/dev\"]', 'IDLE', '', '', '', '', 0
+        );",
+        [],
+    ).unwrap();
+    drop(conn);
+
+    // Create mock brain transcript
+    let c1_logs = brain_dir.join("test-1111-2222").join(".system_generated").join("logs");
+    fs::create_dir_all(&c1_logs).unwrap();
+    let mut f = File::create(c1_logs.join("transcript.jsonl")).unwrap();
+    writeln!(f, "{{\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"content\":\"<USER_REQUEST>Implement feature X</USER_REQUEST>\",\"created_at\":\"2026-10-24T10:00:00Z\"}}").unwrap();
+    writeln!(f, "{{\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"content\":\"Feature X implemented successfully.\",\"created_at\":\"2026-10-24T10:01:00Z\"}}").unwrap();
+    drop(f);
+
+    // Create mock file in conversations/
+    File::create(convs_dir.join("test-1111-2222.db")).unwrap();
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+
+    // 1. List
+    let mut list = storage.list_conversations().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, "test-1111-2222");
+
+    // 2. Extended summary
+    storage.load_extended_summary(&mut list[0]);
+    assert_eq!(list[0].first_prompt.as_deref(), Some("Implement feature X"));
+    assert_eq!(list[0].last_response.as_deref(), Some("Feature X implemented successfully."));
+
+    // 3. Transcript turns
+    let turns = storage.get_transcript_turns("test-1111-2222", 10);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].role, "USER");
+    assert_eq!(turns[0].content, "Implement feature X");
+    assert_eq!(turns[1].role, "ASSISTANT");
+
+    // 4. Delete
+    let (deleted, errors) = storage.delete_conversations(&["test-1111-2222".to_string()]).unwrap();
+    assert_eq!(deleted, 1);
+    assert!(errors.is_empty());
+
+    let list_after = storage.list_conversations().unwrap();
+    assert_eq!(list_after.len(), 0);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

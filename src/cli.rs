@@ -1,0 +1,195 @@
+use anyhow::Result;
+use clap::Parser;
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::storage::{find_antigravity_executable, AntigravityStorage};
+use crate::ui::AGCApp;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "agc",
+    author = "Antigravity Developer",
+    version = "0.2.0",
+    about = "Antigravity Conversations (AGC) - High performance TUI and CLI manager for Antigravity conversations",
+    after_help = "Interactive TUI Keybindings:
+  ↑ / k, ↓ / j      Navigate conversations
+  PgUp, PgDn        Page up / down
+  g, G / Home, End  Jump to top / bottom
+  Space             Toggle selection on highlighted conversation
+  a                 Select all / Deselect all
+  c                 Clear all selections
+  Enter, e          Execute / resume Antigravity with highlighted conversation
+  v                 Open scrollable conversation transcript viewer
+  d, Delete         Delete conversation(s) (supports multi-selection deletion)
+  s                 Toggle subagent sessions visibility (show/hide)
+  /                 Interactive search / filter
+  r                 Refresh conversation list
+  J, K              Scroll details pane (or Ctrl-D / Ctrl-U)
+  q, Esc            Quit"
+)]
+pub struct CliArgs {
+    /// List all conversations in table format and exit
+    #[arg(short = 'l', long = "list")]
+    pub list: bool,
+
+    /// View extended summary and transcript snippet for conversation ID
+    #[arg(short = 'v', long = "view", value_name = "ID")]
+    pub view: Option<String>,
+
+    /// Execute antigravity with the specified conversation ID
+    #[arg(short = 'e', long = "exec", value_name = "ID")]
+    pub exec: Option<String>,
+
+    /// Delete one or more conversations by ID
+    #[arg(short = 'd', long = "delete", num_args = 1.., value_name = "ID")]
+    pub delete: Option<Vec<String>>,
+
+    /// Confirm deletion without prompting
+    #[arg(short = 'y', long = "yes")]
+    pub yes: bool,
+
+    /// Override Antigravity data directory (defaults to ~/.gemini/antigravity-cli)
+    #[arg(long = "data-dir", value_name = "DIR")]
+    pub data_dir: Option<PathBuf>,
+}
+
+pub fn run_cli() -> Result<()> {
+    let args = CliArgs::parse();
+    let storage = AntigravityStorage::new(args.data_dir);
+
+    // 1. Non-interactive List
+    if args.list {
+        let convs = storage.list_conversations()?;
+        if convs.is_empty() {
+            println!("No conversations found.");
+            return Ok(());
+        }
+        println!("Total: {} conversation(s)\n", convs.len());
+        println!("{:<10} {:<17} {:<8} {}", "ID", "LAST UPDATED", "STEPS", "SUMMARY");
+        println!("{}", "-".repeat(78));
+        for c in convs {
+            let steps = if c.step_count > 0 {
+                format!("{}", c.step_count)
+            } else {
+                "-".to_string()
+            };
+            let snip = c.one_line_summary();
+            let snip_trunc = if snip.len() > 45 { &snip[..45] } else { &snip };
+            println!("{:<10} {:<17} {:<8} {}", c.short_id(), c.formatted_date(), steps, snip_trunc);
+        }
+        return Ok(());
+    }
+
+    // 2. View specific conversation
+    if let Some(ref cid) = args.view {
+        let mut convs = storage.list_conversations()?;
+        let target = convs.iter_mut().find(|c| c.id == *cid || c.short_id() == cid);
+
+        match target {
+            Some(c) => {
+                storage.load_extended_summary(c);
+                println!("{}", "=".repeat(70));
+                println!("Conversation ID: {}", c.id);
+                println!("Last Updated:    {}", c.formatted_date());
+                println!("Step Count:      {}", c.step_count);
+                println!("Status:          {}", if c.status.is_empty() { "IDLE" } else { &c.status });
+                if !c.clean_workspace().is_empty() {
+                    println!("Workspace:       {}", c.clean_workspace());
+                }
+                if !c.artifacts.is_empty() {
+                    println!("Artifacts:       {}", c.artifacts.join(", "));
+                }
+                println!("Summary:         {}", c.one_line_summary());
+                if let Some(ref prompt) = c.first_prompt {
+                    println!("\nInitial Request:\n  {prompt}");
+                }
+                println!("{}", "=".repeat(70));
+
+                let turns = storage.get_transcript_turns(&c.id, 500);
+                if !turns.is_empty() {
+                    println!("\nRecent Transcript ({} turns):", turns.len());
+                    let start = turns.len().saturating_sub(10);
+                    for t in &turns[start..] {
+                        let ts_short = if t.timestamp.len() >= 19 { &t.timestamp[..19] } else { &t.timestamp };
+                        println!("\n[{} - {}]", t.role, ts_short);
+                        for l in t.content.lines().take(6) {
+                            println!("  {l}");
+                        }
+                    }
+                }
+            }
+            None => {
+                eprintln!("Conversation '{cid}' not found.");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+
+    // 3. Direct execution
+    if let Some(ref cid) = args.exec {
+        let convs = storage.list_conversations()?;
+        let full_id = convs
+            .iter()
+            .find(|c| c.id == *cid || c.short_id() == cid)
+            .map(|c| c.id.clone())
+            .unwrap_or_else(|| cid.clone());
+
+        let exe = match find_antigravity_executable() {
+            Some(e) => e,
+            None => {
+                eprintln!("Error: Could not locate 'agy' or 'antigravity' binary.");
+                std::process::exit(1);
+            }
+        };
+
+        println!("Running: {} --conversation {}", exe.display(), full_id);
+        let status = Command::new(exe)
+            .arg("--conversation")
+            .arg(&full_id)
+            .status()?;
+        std::process::exit(status.code().unwrap_or(0));
+    }
+
+    // 4. Deletion
+    if let Some(ref targets) = args.delete {
+        let convs = storage.list_conversations()?;
+        let mut matched_ids = Vec::new();
+        for t in targets {
+            if let Some(c) = convs.iter().find(|c| c.id == *t || c.short_id() == t) {
+                matched_ids.push(c.id.clone());
+            } else {
+                matched_ids.push(t.clone());
+            }
+        }
+
+        if !args.yes {
+            println!("Are you sure you want to delete {} conversation(s)?", matched_ids.len());
+            for m in &matched_ids {
+                println!("  - {m}");
+            }
+            print!("Type 'yes' to confirm: ");
+            std::io::Write::flush(&mut std::io::stdout())?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            if line.trim().to_lowercase() != "yes" {
+                println!("Aborted.");
+                return Ok(());
+            }
+        }
+
+        let (count, errors) = storage.delete_conversations(&matched_ids)?;
+        println!("Successfully deleted {count} conversation(s).");
+        for e in errors {
+            eprintln!("Warning: {e}");
+        }
+        return Ok(());
+    }
+
+    // 5. Interactive TUI
+    let mut app = AGCApp::new(storage);
+    app.run()?;
+
+    Ok(())
+}
