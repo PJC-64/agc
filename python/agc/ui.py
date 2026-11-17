@@ -39,7 +39,7 @@ class AGCApp:
         self.cursor_idx: int = 0
         self.scroll_offset: int = 0
         self.search_query: str = ""
-        self.show_subagents: bool = True
+        self.show_subagents: bool = False
         self.status_message: str = ""
         
         # Details pane scrolling
@@ -346,7 +346,7 @@ class AGCApp:
         safe_addstr(stdscr, max_y - 2, 0, (stat + " " * max_x)[:max_x], stat_attr)
 
         # 7. Shortcuts Footer (Line max_y - 1)
-        sub_status = "s: Hide Sub" if self.show_subagents else "s: Show Sub"
+        sub_status = "s: Hide Sub" if self.show_subagents else "s: Subagents"
         shortcuts = f" [↵/e] Run | [v] View | [Space] Select | [a] All | [d] Delete | [{sub_status}] | [/] Find | [q] Quit "
         safe_addstr(stdscr, max_y - 1, 0, (shortcuts + " " * max_x)[:max_x - 1], curses.color_pair(1) | curses.A_BOLD)
 

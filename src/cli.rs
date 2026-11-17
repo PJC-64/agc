@@ -33,6 +33,10 @@ pub struct CliArgs {
     #[arg(short = 'l', long = "list")]
     pub list: bool,
 
+    /// Include sub-agent conversations (hidden by default)
+    #[arg(long = "include-subagents")]
+    pub include_subagents: bool,
+
     /// View extended summary and transcript snippet for conversation ID
     #[arg(short = 'v', long = "view", value_name = "ID")]
     pub view: Option<String>,
@@ -60,7 +64,10 @@ pub fn run_cli() -> Result<()> {
 
     // 1. Non-interactive List
     if args.list {
-        let convs = storage.list_conversations()?;
+        let mut convs = storage.list_conversations()?;
+        if !args.include_subagents {
+            convs.retain(|c| !c.is_subagent());
+        }
         if convs.is_empty() {
             println!("No conversations found.");
             return Ok(());
@@ -189,6 +196,7 @@ pub fn run_cli() -> Result<()> {
 
     // 5. Interactive TUI
     let mut app = AGCApp::new(storage);
+    app.show_subagents = args.include_subagents;
     app.run()?;
 
     Ok(())

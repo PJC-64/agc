@@ -64,7 +64,7 @@ impl AGCApp {
             details_scroll: 0,
             search_query: String::new(),
             search_buffer: String::new(),
-            show_subagents: true,
+            show_subagents: false,
             status_message: String::new(),
             view_mode: ViewMode::Main,
             viewer_turns: Vec::new(),
@@ -137,7 +137,7 @@ impl AGCApp {
         let mut terminal = Terminal::new(backend)?;
 
         self.load_data();
-        self.status_message = format!("Ready. {} conversation(s) loaded.", self.conversations.len());
+        self.status_message = format!("Ready. {} conversation(s) loaded.", self.filtered_indices.len());
 
         let res = self.run_event_loop(&mut terminal);
 
@@ -204,7 +204,7 @@ impl AGCApp {
                             }
                             KeyCode::Char('r') => {
                                 self.load_data();
-                                self.status_message = format!("Refreshed. {} conversation(s) found.", self.conversations.len());
+                                self.status_message = format!("Refreshed. {} conversation(s) found.", self.filtered_indices.len());
                             }
                             KeyCode::Char('J') => {
                                 self.details_scroll = self.details_scroll.saturating_add(2);
@@ -480,10 +480,17 @@ impl AGCApp {
         } else {
             String::new()
         };
-        let filter_info = if !self.search_query.is_empty() {
-            format!("Filter: '{}' ({}/{})", self.search_query, self.filtered_indices.len(), self.conversations.len())
+        let total_active = if self.show_subagents {
+            self.conversations.len()
         } else {
-            format!("{}/{}", self.filtered_indices.len(), self.conversations.len())
+            self.conversations.iter().filter(|c| !c.is_subagent()).count()
+        };
+        let filter_info = if !self.search_query.is_empty() {
+            format!("Filter: '{}' ({}/{})", self.search_query, self.filtered_indices.len(), total_active)
+        } else if self.show_subagents {
+            format!("{}/{} [incl. subagents]", self.filtered_indices.len(), self.conversations.len())
+        } else {
+            format!("{}", self.filtered_indices.len())
         };
 
         let header_line = Line::from(vec![
@@ -602,7 +609,7 @@ impl AGCApp {
         f.render_widget(status, chunks[4]);
 
         // 6. Shortcuts Footer
-        let sub_text = if self.show_subagents { "s: Hide Sub" } else { "s: Show Sub" };
+        let sub_text = if self.show_subagents { "s: Hide Sub" } else { "s: Subagents" };
         let footer_line = Line::from(vec![
             Span::styled(" [↵/e] Run ", Style::default().bg(Color::Blue).fg(Color::White).add_modifier(Modifier::BOLD)),
             Span::styled(" [v] View ", Style::default().bg(Color::Blue).fg(Color::White)),

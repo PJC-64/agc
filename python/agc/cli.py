@@ -57,6 +57,11 @@ Examples:
         help="List all conversations in table format and exit",
     )
     parser.add_argument(
+        "--include-subagents",
+        action="store_true",
+        help="Include subagent conversations in listing",
+    )
+    parser.add_argument(
         "-v", "--view",
         metavar="ID",
         help="View extended summary and transcript snippet for conversation ID",
@@ -89,6 +94,8 @@ Examples:
     # 1. Non-interactive List
     if args.list:
         convs = storage.list_conversations()
+        if not args.include_subagents:
+            convs = [c for c in convs if not c.is_subagent]
         if not convs:
             print("No conversations found.")
             return
@@ -192,6 +199,7 @@ Examples:
 
     # 5. Interactive TUI (default)
     app = AGCApp(storage)
+    app.show_subagents = args.include_subagents
     app.run()
 
 

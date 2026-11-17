@@ -122,3 +122,55 @@ fn test_storage_crud() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_subagent_detection_and_filtering() {
+    let top_level = Conversation {
+        id: "top-1111".to_string(),
+        title: "Main Task".to_string(),
+        preview: String::new(),
+        step_count: 10,
+        last_modified: None,
+        workspace_uris: Vec::new(),
+        status: "IDLE".to_string(),
+        source: String::new(),
+        project_id: String::new(),
+        agent_name: String::new(),
+        parent_id: String::new(),
+        nesting_depth: 0,
+        first_prompt: None,
+        last_prompt: None,
+        last_response: None,
+        artifacts: Vec::new(),
+        extended_loaded: false,
+    };
+
+    let subagent1 = Conversation {
+        id: "sub-2222".to_string(),
+        title: "Subagent Task".to_string(),
+        preview: String::new(),
+        step_count: 5,
+        last_modified: None,
+        workspace_uris: Vec::new(),
+        status: "IDLE".to_string(),
+        source: String::new(),
+        project_id: String::new(),
+        agent_name: String::new(),
+        parent_id: "top-1111".to_string(),
+        nesting_depth: 1,
+        first_prompt: None,
+        last_prompt: None,
+        last_response: None,
+        artifacts: Vec::new(),
+        extended_loaded: false,
+    };
+
+    assert!(!top_level.is_subagent());
+    assert!(subagent1.is_subagent());
+
+    let mut convs = vec![top_level, subagent1];
+    // Filter when not showing subagents
+    convs.retain(|c| !c.is_subagent());
+    assert_eq!(convs.len(), 1);
+    assert_eq!(convs[0].id, "top-1111");
+}
