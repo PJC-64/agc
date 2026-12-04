@@ -351,7 +351,7 @@ impl AGCApp {
         if let Some(c) = self.current_conversation() {
             let turns = self.storage.get_transcript_turns(&c.id, 500);
             self.viewer_turns = turns;
-            self.viewer_scroll = 9999; // Will be clamped to max_scroll during draw
+            self.viewer_scroll = u16::MAX; // Clamped to max_scroll during draw
             self.view_mode = ViewMode::Viewer;
         }
     }
@@ -781,7 +781,10 @@ impl AGCApp {
             }
         }
 
-        let total_lines = lines.len() as u16;
+        let content = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let total_lines = content
+            .line_count(chunks[1].width)
+            .min(u16::MAX as usize) as u16;
         let content_height = chunks[1].height;
         self.viewer_max_scroll = total_lines.saturating_sub(content_height);
         self.viewer_scroll = self.viewer_scroll.min(self.viewer_max_scroll);
@@ -793,10 +796,7 @@ impl AGCApp {
         f.render_widget(header, chunks[0]);
 
         // Content
-        let content = Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((self.viewer_scroll, 0));
-        f.render_widget(content, chunks[1]);
+        f.render_widget(content.scroll((self.viewer_scroll, 0)), chunks[1]);
 
         // Footer
         let footer_str = " [↑/↓/j/k] Scroll | [PgUp/PgDn] Page | [g/G] Top/Bottom | [e] Resume | [q/Esc] Back ";
