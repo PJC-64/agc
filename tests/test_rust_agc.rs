@@ -1,4 +1,4 @@
-use agc::model::{clean_xml_tags, Conversation};
+use agc::model::{clean_xml_tags, prefix_chars, truncate_chars, Conversation};
 use agc::storage::AntigravityStorage;
 use chrono::DateTime;
 use rusqlite::Connection;
@@ -173,4 +173,86 @@ fn test_subagent_detection_and_filtering() {
     convs.retain(|c| !c.is_subagent());
     assert_eq!(convs.len(), 1);
     assert_eq!(convs[0].id, "top-1111");
+}
+
+#[test]
+fn test_utf8_truncation() {
+    let summary = "Fix bug — 🦀 Rust TUI rendering with • bullets and café";
+    let t38 = truncate_chars(summary, 38);
+    assert_eq!(t38.chars().count(), 38);
+    let t10 = truncate_chars("🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀", 5);
+    assert_eq!(t10, "🦀🦀🦀🦀🦀");
+    assert_eq!(prefix_chars("🦀ab", 2), "🦀a");
+}
+
+#[test]
+fn test_delete_cleans_history_and_presence_preserving_perms() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_del_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let presence_dir = temp_dir.join("presence");
+    fs::create_dir_all(&presence_dir).unwrap();
+
+    File::create(presence_dir.join("conv-del.lock")).unwrap();
+    File::create(presence_dir.join("conv-keep.lock")).unwrap();
+
+    let history_path = temp_dir.join("history.jsonl");
+    {
+        let mut f = File::create(&history_path).unwrap();
+        writeln!(f, "{{\"conversationId\":\"conv-del\",\"display\":\"delete me\"}}").unwrap();
+        writeln!(f, "{{\"conversationId\":\"conv-keep\",\"display\":\"keep me\"}}").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&history_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+    let (deleted, errors) = storage.delete_conversations(&["conv-del".to_string()]).unwrap();
+    assert_eq!(deleted, 1);
+    assert!(errors.is_empty());
+
+    assert!(!presence_dir.join("conv-del.lock").exists());
+    assert!(presence_dir.join("conv-keep.lock").exists());
+
+    let hist = fs::read_to_string(&history_path).unwrap();
+    assert!(!hist.contains("conv-del"));
+    assert!(hist.contains("conv-keep"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&history_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_transcript_turns_tail_limit() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_tail_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let logs = temp_dir.join("brain").join("conv-tail").join(".system_generated").join("logs");
+    fs::create_dir_all(&logs).unwrap();
+
+    let mut f = File::create(logs.join("transcript.jsonl")).unwrap();
+    for i in 0..5 {
+        writeln!(
+            f,
+            "{{\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"content\":\"msg {i}\",\"created_at\":\"2026-12-04T08:00:0{i}Z\"}}"
+        )
+        .unwrap();
+    }
+    drop(f);
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+    let turns = storage.get_transcript_turns("conv-tail", 2);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].index, 3);
+    assert_eq!(turns[0].content, "msg 3");
+    assert_eq!(turns[1].index, 4);
+    assert_eq!(turns[1].content, "msg 4");
+
+    let _ = fs::remove_dir_all(&temp_dir);
 }
