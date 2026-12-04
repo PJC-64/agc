@@ -16,6 +16,15 @@ fn get_regexes() -> &'static (Regex, Regex, Regex, Regex) {
     })
 }
 
+pub fn truncate_chars(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+pub fn prefix_chars(s: &str, max_chars: usize) -> &str {
+    let end = s.char_indices().nth(max_chars).map(|(i, _)| i).unwrap_or(s.len());
+    &s[..end]
+}
+
 pub fn clean_xml_tags(text: &str) -> String {
     let (re_req, re_sys, re_meta, re_rule) = get_regexes();
 
@@ -68,11 +77,7 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn short_id(&self) -> &str {
-        if self.id.len() >= 8 {
-            &self.id[..8]
-        } else {
-            &self.id
-        }
+        prefix_chars(&self.id, 8)
     }
 
     pub fn is_subagent(&self) -> bool {
@@ -111,7 +116,7 @@ impl Conversation {
         } else if let Some(ref lp) = self.last_prompt {
             lp
         } else if self.is_subagent() {
-            return format!("[Subagent of {}]", if self.parent_id.len() >= 8 { &self.parent_id[..8] } else { &self.parent_id });
+            return format!("[Subagent of {}]", prefix_chars(&self.parent_id, 8));
         } else {
             return "(untitled conversation)".to_string();
         };
@@ -120,7 +125,7 @@ impl Conversation {
         let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
         if collapsed.is_empty() {
             if self.is_subagent() {
-                format!("[Subagent of {}]", if self.parent_id.len() >= 8 { &self.parent_id[..8] } else { &self.parent_id })
+                format!("[Subagent of {}]", prefix_chars(&self.parent_id, 8))
             } else {
                 "(empty conversation)".to_string()
             }

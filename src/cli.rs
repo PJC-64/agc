@@ -3,6 +3,7 @@ use clap::Parser;
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::model::truncate_chars;
 use crate::storage::{find_antigravity_executable, AntigravityStorage};
 use crate::ui::AGCApp;
 
@@ -82,7 +83,7 @@ pub fn run_cli() -> Result<()> {
                 "-".to_string()
             };
             let snip = c.one_line_summary();
-            let snip_trunc = if snip.len() > 45 { &snip[..45] } else { &snip };
+            let snip_trunc = truncate_chars(&snip, 45);
             println!("{:<10} {:<17} {:<8} {}", c.short_id(), c.formatted_date(), steps, snip_trunc);
         }
         return Ok(());
@@ -118,7 +119,7 @@ pub fn run_cli() -> Result<()> {
                     println!("\nRecent Transcript ({} turns):", turns.len());
                     let start = turns.len().saturating_sub(10);
                     for t in &turns[start..] {
-                        let ts_short = if t.timestamp.len() >= 19 { &t.timestamp[..19] } else { &t.timestamp };
+                        let ts_short = truncate_chars(&t.timestamp, 19);
                         println!("\n[{} - {}]", t.role, ts_short);
                         for l in t.content.lines().take(6) {
                             println!("  {l}");
@@ -143,14 +144,7 @@ pub fn run_cli() -> Result<()> {
             .map(|c| c.id.clone())
             .unwrap_or_else(|| cid.clone());
 
-        let exe = match find_antigravity_executable() {
-            Some(e) => e,
-            None => {
-                eprintln!("Error: Could not locate 'agy' or 'antigravity' binary.");
-                std::process::exit(1);
-            }
-        };
-
+        let exe = find_antigravity_executable();
         println!("Running: {} --conversation {}", exe.display(), full_id);
         let status = Command::new(exe)
             .arg("--conversation")

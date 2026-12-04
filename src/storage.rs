@@ -2,10 +2,11 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::model::{clean_xml_tags, Conversation, TranscriptTurn};
 
@@ -55,6 +56,7 @@ impl AntigravityStorage {
                 &self.db_path,
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
             ) {
+                let _ = conn.busy_timeout(Duration::from_secs(3));
                 let query = "
                     SELECT 
                         conversation_id, title, preview, step_count, last_modified_time,
@@ -268,6 +270,9 @@ impl AntigravityStorage {
 
     pub fn get_transcript_turns(&self, conv_id: &str, max_turns: usize) -> Vec<TranscriptTurn> {
         let mut turns = Vec::new();
+        if max_turns == 0 {
+            return turns;
+        }
         let transcript_path = self
             .brain_dir
             .join(conv_id)
@@ -279,46 +284,51 @@ impl AntigravityStorage {
             return turns;
         }
 
+        let mut tail_lines: VecDeque<String> = VecDeque::with_capacity(max_turns);
+        let mut total_nonempty = 0usize;
+
         if let Ok(file) = File::open(&transcript_path) {
             let reader = BufReader::new(file);
-            let mut idx = 0;
             for line in reader.lines().flatten() {
                 if line.trim().is_empty() {
                     continue;
                 }
-                if let Ok(val) = serde_json::from_str::<Value>(&line) {
-                    let raw_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let src = val.get("source").and_then(|v| v.as_str()).unwrap_or("");
-                    let ts = val.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let content = val.get("content").and_then(|v| v.as_str()).unwrap_or("");
-
-                    let (role, cleaned) = if raw_type == "USER_INPUT" || src == "USER_EXPLICIT" {
-                        ("USER".to_string(), clean_xml_tags(content))
-                    } else if raw_type == "PLANNER_RESPONSE" {
-                        ("ASSISTANT".to_string(), content.to_string())
-                    } else if matches!(raw_type.as_str(), "GENERIC" | "TOOL_RESULT" | "CODE_ACTION" | "VIEW_FILE") {
-                        ("TOOL".to_string(), content.to_string())
-                    } else if raw_type == "SYSTEM_MESSAGE" {
-                        ("SYSTEM".to_string(), clean_xml_tags(content))
-                    } else {
-                        ("INFO".to_string(), content.to_string())
-                    };
-
-                    turns.push(TranscriptTurn {
-                        index: idx,
-                        role,
-                        timestamp: ts,
-                        content: cleaned,
-                        raw_type,
-                    });
-                    idx += 1;
+                total_nonempty += 1;
+                if tail_lines.len() == max_turns {
+                    tail_lines.pop_front();
                 }
+                tail_lines.push_back(line);
             }
         }
 
-        if turns.len() > max_turns {
-            let start = turns.len() - max_turns;
-            turns = turns[start..].to_vec();
+        let start_idx = total_nonempty.saturating_sub(tail_lines.len());
+        for (offset, line) in tail_lines.into_iter().enumerate() {
+            if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                let raw_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let src = val.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let ts = val.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let content = val.get("content").and_then(|v| v.as_str()).unwrap_or("");
+
+                let (role, cleaned) = if raw_type == "USER_INPUT" || src == "USER_EXPLICIT" {
+                    ("USER".to_string(), clean_xml_tags(content))
+                } else if raw_type == "PLANNER_RESPONSE" {
+                    ("ASSISTANT".to_string(), content.to_string())
+                } else if matches!(raw_type.as_str(), "GENERIC" | "TOOL_RESULT" | "CODE_ACTION" | "VIEW_FILE") {
+                    ("TOOL".to_string(), content.to_string())
+                } else if raw_type == "SYSTEM_MESSAGE" {
+                    ("SYSTEM".to_string(), clean_xml_tags(content))
+                } else {
+                    ("INFO".to_string(), content.to_string())
+                };
+
+                turns.push(TranscriptTurn {
+                    index: start_idx + offset,
+                    role,
+                    timestamp: ts,
+                    content: cleaned,
+                    raw_type,
+                });
+            }
         }
 
         turns
@@ -331,88 +341,94 @@ impl AntigravityStorage {
 
         let mut deleted_count = 0;
         let mut errors = Vec::new();
+        let mut db_failed: HashSet<&str> = HashSet::new();
 
         // 1. Delete from SQLite DB
         if self.db_path.is_file() {
             match Connection::open(&self.db_path) {
                 Ok(conn) => {
+                    let _ = conn.busy_timeout(Duration::from_secs(3));
                     for cid in conv_ids {
                         if let Err(e) = conn.execute(
                             "DELETE FROM conversation_summaries WHERE conversation_id = ?1",
                             [cid],
                         ) {
-                            errors.push(format!("DB delete warning: {e}"));
+                            errors.push(format!("DB delete warning for {cid}: {e}"));
+                            db_failed.insert(cid.as_str());
                         }
                     }
                 }
-                Err(e) => errors.push(format!("Could not open DB for deletion: {e}")),
+                Err(e) => {
+                    errors.push(format!("Could not open DB for deletion: {e}"));
+                    for cid in conv_ids {
+                        db_failed.insert(cid.as_str());
+                    }
+                }
             }
         }
 
-        // 2. Delete conversations files and brain folder
+        // 2. Delete conversations files, brain folder, and presence files
         for cid in conv_ids {
-            // Remove conversations/<cid>*
-            if self.conversations_dir.is_dir() {
-                if let Ok(entries) = fs::read_dir(&self.conversations_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
-                            if fname.starts_with(cid) {
-                                let _ = fs::remove_file(&path);
-                            }
-                        }
-                    }
-                }
+            let mut had_error = db_failed.contains(cid.as_str());
+
+            if !remove_prefixed_files(&self.conversations_dir, cid, &mut errors) {
+                had_error = true;
             }
 
-            // Remove brain/<cid>
             let b_dir = self.brain_dir.join(cid);
             if b_dir.is_dir() {
                 if let Err(e) = fs::remove_dir_all(&b_dir) {
                     errors.push(format!("Error removing brain dir for {cid}: {e}"));
+                    had_error = true;
                 }
             }
 
-            // Remove presence/<cid>*
-            if self.presence_dir.is_dir() {
-                if let Ok(entries) = fs::read_dir(&self.presence_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
-                            if fname.starts_with(cid) {
-                                let _ = fs::remove_file(&path);
-                            }
-                        }
-                    }
-                }
+            if !remove_prefixed_files(&self.presence_dir, cid, &mut errors) {
+                had_error = true;
             }
 
-            deleted_count += 1;
+            if !had_error {
+                deleted_count += 1;
+            }
         }
 
-        // 3. Clean history.jsonl
+        // 3. Clean history.jsonl while preserving file permissions
         if self.history_path.is_file() {
             let id_set: HashSet<&str> = conv_ids.iter().map(|s| s.as_str()).collect();
             let temp_path = self.data_dir.join(format!("history.jsonl.tmp.{}", std::process::id()));
-            let mut ok = false;
-            if let Ok(fin) = File::open(&self.history_path) {
-                if let Ok(mut fout) = File::create(&temp_path) {
-                    let reader = BufReader::new(fin);
-                    for line in reader.lines().flatten() {
-                        if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                            if let Some(cid) = v.get("conversationId").and_then(|c| c.as_str()) {
-                                if id_set.contains(cid) {
-                                    continue;
-                                }
+            let orig_perms = fs::metadata(&self.history_path).ok().map(|m| m.permissions());
+
+            let rewrite_res: Result<()> = (|| {
+                let fin = File::open(&self.history_path)?;
+                let mut fout = File::create(&temp_path)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let perms = orig_perms
+                        .clone()
+                        .unwrap_or_else(|| fs::Permissions::from_mode(0o600));
+                    fout.set_permissions(perms)?;
+                }
+                let reader = BufReader::new(fin);
+                for line in reader.lines() {
+                    let line = line?;
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if let Some(cid) = v.get("conversationId").and_then(|c| c.as_str()) {
+                            if id_set.contains(cid) {
+                                continue;
                             }
                         }
-                        let _ = writeln!(fout, "{line}");
                     }
-                    ok = true;
+                    writeln!(fout, "{line}")?;
                 }
-            }
-            if ok {
-                let _ = fs::rename(temp_path, &self.history_path);
+                fout.flush()?;
+                fs::rename(&temp_path, &self.history_path)?;
+                Ok(())
+            })();
+
+            if let Err(e) = rewrite_res {
+                let _ = fs::remove_file(&temp_path);
+                errors.push(format!("Error updating history.jsonl: {e}"));
             }
         }
 
@@ -420,10 +436,32 @@ impl AntigravityStorage {
     }
 }
 
-pub fn find_antigravity_executable() -> Option<PathBuf> {
+fn remove_prefixed_files(dir: &Path, prefix: &str, errors: &mut Vec<String>) -> bool {
+    if !dir.is_dir() {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return true;
+    };
+    let mut ok = true;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+            if fname.starts_with(prefix) {
+                if let Err(e) = fs::remove_file(&path) {
+                    errors.push(format!("Error removing {}: {e}", path.display()));
+                    ok = false;
+                }
+            }
+        }
+    }
+    ok
+}
+
+pub fn find_antigravity_executable() -> PathBuf {
     for name in &["agy", "antigravity"] {
         if let Ok(path) = which::which(name) {
-            return Some(path);
+            return path;
         }
     }
 
@@ -437,12 +475,12 @@ pub fn find_antigravity_executable() -> Option<PathBuf> {
         ];
         for c in &candidates {
             if c.is_file() {
-                return Some(c.clone());
+                return c.clone();
             }
         }
     }
 
-    Some(PathBuf::from("agy"))
+    PathBuf::from("agy")
 }
 
 fn dirs_home() -> Option<PathBuf> {
