@@ -24,6 +24,22 @@ A fast, single-binary Terminal User Interface (TUI) and CLI tool written in **Ru
 - Rust toolchain (`cargo` / `rustc`, 2021 edition)
 - Google Antigravity CLI (`agy` or `antigravity` on `PATH`, or in `~/.local/bin` / `~/bin`)
 
+### Install with Cargo
+
+Install directly from GitHub into `~/.cargo/bin`:
+
+```bash
+cargo install --git https://github.com/PJC-64/agc
+```
+
+Or from a local clone:
+
+```bash
+git clone https://github.com/PJC-64/agc.git
+cd agc
+cargo install --path .
+```
+
 ### Build from Source
 
 ```bash
@@ -32,7 +48,7 @@ cd agc
 cargo build --release
 ```
 
-Install the compiled binary somewhere on your `PATH` (for example `~/.local/bin`):
+Copy the compiled binary somewhere on your `PATH` (for example `~/.local/bin`):
 
 ```bash
 cp target/release/agc ~/.local/bin/agc
