@@ -1,7 +1,7 @@
 use anyhow::Result;
 use crossterm::{
     cursor::{Hide, Show},
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -132,7 +132,7 @@ impl AGCApp {
     pub fn run(&mut self) -> Result<()> {
         enable_raw_mode()?;
         let mut stdout = stdout();
-        execute!(stdout, EnterAlternateScreen, EnableMouseCapture, Hide)?;
+        execute!(stdout, EnterAlternateScreen, Hide)?;
         let backend = CrosstermBackend::new(stdout);
         let mut terminal = Terminal::new(backend)?;
 
@@ -146,7 +146,6 @@ impl AGCApp {
         execute!(
             terminal.backend_mut(),
             LeaveAlternateScreen,
-            DisableMouseCapture,
             Show
         )?;
         terminal.show_cursor()?;
@@ -402,7 +401,6 @@ impl AGCApp {
         execute!(
             terminal.backend_mut(),
             LeaveAlternateScreen,
-            DisableMouseCapture,
             Show
         )?;
 
@@ -429,7 +427,6 @@ impl AGCApp {
         execute!(
             terminal.backend_mut(),
             EnterAlternateScreen,
-            EnableMouseCapture,
             Hide
         )?;
         terminal.clear()?;
