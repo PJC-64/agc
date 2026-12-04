@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -270,6 +270,9 @@ impl AntigravityStorage {
 
     pub fn get_transcript_turns(&self, conv_id: &str, max_turns: usize) -> Vec<TranscriptTurn> {
         let mut turns = Vec::new();
+        if max_turns == 0 {
+            return turns;
+        }
         let transcript_path = self
             .brain_dir
             .join(conv_id)
@@ -281,46 +284,51 @@ impl AntigravityStorage {
             return turns;
         }
 
+        let mut tail_lines: VecDeque<String> = VecDeque::with_capacity(max_turns);
+        let mut total_nonempty = 0usize;
+
         if let Ok(file) = File::open(&transcript_path) {
             let reader = BufReader::new(file);
-            let mut idx = 0;
             for line in reader.lines().flatten() {
                 if line.trim().is_empty() {
                     continue;
                 }
-                if let Ok(val) = serde_json::from_str::<Value>(&line) {
-                    let raw_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let src = val.get("source").and_then(|v| v.as_str()).unwrap_or("");
-                    let ts = val.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let content = val.get("content").and_then(|v| v.as_str()).unwrap_or("");
-
-                    let (role, cleaned) = if raw_type == "USER_INPUT" || src == "USER_EXPLICIT" {
-                        ("USER".to_string(), clean_xml_tags(content))
-                    } else if raw_type == "PLANNER_RESPONSE" {
-                        ("ASSISTANT".to_string(), content.to_string())
-                    } else if matches!(raw_type.as_str(), "GENERIC" | "TOOL_RESULT" | "CODE_ACTION" | "VIEW_FILE") {
-                        ("TOOL".to_string(), content.to_string())
-                    } else if raw_type == "SYSTEM_MESSAGE" {
-                        ("SYSTEM".to_string(), clean_xml_tags(content))
-                    } else {
-                        ("INFO".to_string(), content.to_string())
-                    };
-
-                    turns.push(TranscriptTurn {
-                        index: idx,
-                        role,
-                        timestamp: ts,
-                        content: cleaned,
-                        raw_type,
-                    });
-                    idx += 1;
+                total_nonempty += 1;
+                if tail_lines.len() == max_turns {
+                    tail_lines.pop_front();
                 }
+                tail_lines.push_back(line);
             }
         }
 
-        if turns.len() > max_turns {
-            let start = turns.len() - max_turns;
-            turns = turns[start..].to_vec();
+        let start_idx = total_nonempty.saturating_sub(tail_lines.len());
+        for (offset, line) in tail_lines.into_iter().enumerate() {
+            if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                let raw_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let src = val.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let ts = val.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let content = val.get("content").and_then(|v| v.as_str()).unwrap_or("");
+
+                let (role, cleaned) = if raw_type == "USER_INPUT" || src == "USER_EXPLICIT" {
+                    ("USER".to_string(), clean_xml_tags(content))
+                } else if raw_type == "PLANNER_RESPONSE" {
+                    ("ASSISTANT".to_string(), content.to_string())
+                } else if matches!(raw_type.as_str(), "GENERIC" | "TOOL_RESULT" | "CODE_ACTION" | "VIEW_FILE") {
+                    ("TOOL".to_string(), content.to_string())
+                } else if raw_type == "SYSTEM_MESSAGE" {
+                    ("SYSTEM".to_string(), clean_xml_tags(content))
+                } else {
+                    ("INFO".to_string(), content.to_string())
+                };
+
+                turns.push(TranscriptTurn {
+                    index: start_idx + offset,
+                    role,
+                    timestamp: ts,
+                    content: cleaned,
+                    raw_type,
+                });
+            }
         }
 
         turns
@@ -450,10 +458,10 @@ fn remove_prefixed_files(dir: &Path, prefix: &str, errors: &mut Vec<String>) -> 
     ok
 }
 
-pub fn find_antigravity_executable() -> Option<PathBuf> {
+pub fn find_antigravity_executable() -> PathBuf {
     for name in &["agy", "antigravity"] {
         if let Ok(path) = which::which(name) {
-            return Some(path);
+            return path;
         }
     }
 
@@ -467,12 +475,12 @@ pub fn find_antigravity_executable() -> Option<PathBuf> {
         ];
         for c in &candidates {
             if c.is_file() {
-                return Some(c.clone());
+                return c.clone();
             }
         }
     }
 
-    Some(PathBuf::from("agy"))
+    PathBuf::from("agy")
 }
 
 fn dirs_home() -> Option<PathBuf> {

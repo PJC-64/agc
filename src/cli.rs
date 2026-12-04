@@ -144,14 +144,7 @@ pub fn run_cli() -> Result<()> {
             .map(|c| c.id.clone())
             .unwrap_or_else(|| cid.clone());
 
-        let exe = match find_antigravity_executable() {
-            Some(e) => e,
-            None => {
-                eprintln!("Error: Could not locate 'agy' or 'antigravity' binary.");
-                std::process::exit(1);
-            }
-        };
-
+        let exe = find_antigravity_executable();
         println!("Running: {} --conversation {}", exe.display(), full_id);
         let status = Command::new(exe)
             .arg("--conversation")

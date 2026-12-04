@@ -48,6 +48,7 @@ pub struct AGCApp {
 
     // Viewer state
     pub viewer_turns: Vec<TranscriptTurn>,
+    pub viewer_lines: Vec<Line<'static>>,
     pub viewer_scroll: u16,
     pub viewer_max_scroll: u16,
 }
@@ -68,6 +69,7 @@ impl AGCApp {
             status_message: String::new(),
             view_mode: ViewMode::Main,
             viewer_turns: Vec::new(),
+            viewer_lines: Vec::new(),
             viewer_scroll: 0,
             viewer_max_scroll: 0,
         }
@@ -77,6 +79,8 @@ impl AGCApp {
         if let Ok(convs) = self.storage.list_conversations() {
             self.conversations = convs;
         }
+        let valid_ids: HashSet<&str> = self.conversations.iter().map(|c| c.id.as_str()).collect();
+        self.selected_ids.retain(|id| valid_ids.contains(id.as_str()));
         self.apply_filter();
         if !self.filtered_indices.is_empty() {
             self.cursor_idx = self.cursor_idx.min(self.filtered_indices.len() - 1);
@@ -239,6 +243,7 @@ impl AGCApp {
                                 self.execute_active_conversation(terminal)?;
                                 if let Some(c) = self.current_conversation() {
                                     self.viewer_turns = self.storage.get_transcript_turns(&c.id, 500);
+                                    self.build_viewer_lines();
                                 }
                             }
                             _ => {}
@@ -350,9 +355,95 @@ impl AGCApp {
         if let Some(c) = self.current_conversation() {
             let turns = self.storage.get_transcript_turns(&c.id, 500);
             self.viewer_turns = turns;
+            self.build_viewer_lines();
             self.viewer_scroll = u16::MAX; // Clamped to max_scroll during draw
             self.view_mode = ViewMode::Viewer;
         }
+    }
+
+    fn build_viewer_lines(&mut self) {
+        let mut lines = Vec::new();
+        if self.viewer_turns.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "No transcript entries found for this conversation.",
+                Style::default().fg(Color::DarkGray),
+            )));
+        } else {
+            for turn in &self.viewer_turns {
+                let ts_short = truncate_chars(&turn.timestamp, 19);
+                let header = format!(
+                    "─── Turn {} • {} • {} ───────────────────────────────",
+                    turn.index + 1,
+                    turn.role,
+                    ts_short
+                );
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    header,
+                    Style::default().fg(Color::Rgb(70, 70, 100)),
+                )));
+
+                match turn.role.as_str() {
+                    "USER" => {
+                        lines.push(Line::from(Span::styled(
+                            "USER:",
+                            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                        )));
+                        for l in turn.content.lines() {
+                            lines.push(Line::from(Span::styled(
+                                format!("  {l}"),
+                                Style::default().fg(Color::Cyan),
+                            )));
+                        }
+                    }
+                    "ASSISTANT" => {
+                        lines.push(Line::from(Span::styled(
+                            "ANTIGRAVITY:",
+                            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                        )));
+                        for l in turn.content.lines() {
+                            lines.push(Line::from(Span::styled(
+                                format!("  {l}"),
+                                Style::default().fg(Color::White),
+                            )));
+                        }
+                    }
+                    "TOOL" => {
+                        lines.push(Line::from(Span::styled(
+                            format!("TOOL ({}):", turn.raw_type),
+                            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                        )));
+                        let tool_lines: Vec<&str> = turn.content.lines().collect();
+                        for l in tool_lines.iter().take(15) {
+                            lines.push(Line::from(Span::styled(
+                                format!("  {l}"),
+                                Style::default().fg(Color::DarkGray),
+                            )));
+                        }
+                        if tool_lines.len() > 15 {
+                            lines.push(Line::from(Span::styled(
+                                format!("  [... {} more lines omitted ...]", tool_lines.len() - 15),
+                                Style::default().fg(Color::DarkGray),
+                            )));
+                        }
+                    }
+                    _ => {
+                        lines.push(Line::from(Span::styled(
+                            format!("{}:", turn.role),
+                            Style::default().fg(Color::Magenta),
+                        )));
+                        for l in turn.content.lines() {
+                            lines.push(Line::from(Span::styled(
+                                format!("  {l}"),
+                                Style::default().fg(Color::DarkGray),
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        self.viewer_lines = lines;
     }
 
     fn perform_deletion(&mut self) {
@@ -388,13 +479,7 @@ impl AGCApp {
             None => return Ok(()),
         };
 
-        let exe = match find_antigravity_executable() {
-            Some(e) => e,
-            None => {
-                self.status_message = "Error: Neither 'agy' nor 'antigravity' binary found.".to_string();
-                return Ok(());
-            }
-        };
+        let exe = find_antigravity_executable();
 
         // Suspend terminal
         disable_raw_mode()?;
@@ -622,7 +707,7 @@ impl AGCApp {
         f.render_widget(footer, chunks[5]);
     }
 
-    fn draw_details(&self, f: &mut Frame, area: Rect) {
+    fn draw_details(&mut self, f: &mut Frame, area: Rect) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::Rgb(60, 60, 80)));
@@ -710,11 +795,14 @@ impl AGCApp {
             }
         }
 
-        let p = Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((self.details_scroll, 0));
+        let p = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let total_lines = p
+            .line_count(inner_area.width)
+            .min(u16::MAX as usize) as u16;
+        let max_scroll = total_lines.saturating_sub(inner_area.height);
+        self.details_scroll = self.details_scroll.min(max_scroll);
 
-        f.render_widget(p, inner_area);
+        f.render_widget(p.scroll((self.details_scroll, 0)), inner_area);
     }
 
     fn draw_viewer(&mut self, f: &mut Frame, area: Rect) {
@@ -733,52 +821,7 @@ impl AGCApp {
             ])
             .split(area);
 
-        // Build rendered lines
-        let mut lines = Vec::new();
-        if self.viewer_turns.is_empty() {
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("No transcript entries found for this conversation.", Style::default().fg(Color::DarkGray))));
-        } else {
-            for turn in &self.viewer_turns {
-                let ts_short = truncate_chars(&turn.timestamp, 19);
-                let header = format!("─── Turn {} • {} • {} ───────────────────────────────", turn.index + 1, turn.role, ts_short);
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(header, Style::default().fg(Color::Rgb(70, 70, 100)))));
-
-                match turn.role.as_str() {
-                    "USER" => {
-                        lines.push(Line::from(Span::styled("USER:", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))));
-                        for l in turn.content.lines() {
-                            lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(Color::Cyan))));
-                        }
-                    }
-                    "ASSISTANT" => {
-                        lines.push(Line::from(Span::styled("ANTIGRAVITY:", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
-                        for l in turn.content.lines() {
-                            lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(Color::White))));
-                        }
-                    }
-                    "TOOL" => {
-                        lines.push(Line::from(Span::styled(format!("TOOL ({}):", turn.raw_type), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))));
-                        let tool_lines: Vec<&str> = turn.content.lines().collect();
-                        for l in tool_lines.iter().take(15) {
-                            lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(Color::DarkGray))));
-                        }
-                        if tool_lines.len() > 15 {
-                            lines.push(Line::from(Span::styled(format!("  [... {} more lines omitted ...]", tool_lines.len() - 15), Style::default().fg(Color::DarkGray))));
-                        }
-                    }
-                    _ => {
-                        lines.push(Line::from(Span::styled(format!("{}:", turn.role), Style::default().fg(Color::Magenta))));
-                        for l in turn.content.lines() {
-                            lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(Color::DarkGray))));
-                        }
-                    }
-                }
-            }
-        }
-
-        let content = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let content = Paragraph::new(self.viewer_lines.clone()).wrap(Wrap { trim: false });
         let total_lines = content
             .line_count(chunks[1].width)
             .min(u16::MAX as usize) as u16;
