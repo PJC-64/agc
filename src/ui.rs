@@ -18,7 +18,7 @@ use std::io::{stdout, Stdout};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::model::{Conversation, TranscriptTurn};
+use crate::model::{truncate_chars, Conversation, TranscriptTurn};
 use crate::storage::{find_antigravity_executable, AntigravityStorage};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -435,7 +435,7 @@ impl AGCApp {
         terminal.clear()?;
 
         self.load_data();
-        let short = if cid.len() >= 8 { &cid[..8] } else { &cid };
+        let short = truncate_chars(&cid, 8);
         self.status_message = format!("Returned from conversation {short}.");
 
         Ok(())
@@ -743,7 +743,7 @@ impl AGCApp {
             lines.push(Line::from(Span::styled("No transcript entries found for this conversation.", Style::default().fg(Color::DarkGray))));
         } else {
             for turn in &self.viewer_turns {
-                let ts_short = if turn.timestamp.len() >= 19 { &turn.timestamp[..19] } else { &turn.timestamp };
+                let ts_short = truncate_chars(&turn.timestamp, 19);
                 let header = format!("─── Turn {} • {} • {} ───────────────────────────────", turn.index + 1, turn.role, ts_short);
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(header, Style::default().fg(Color::Rgb(70, 70, 100)))));
@@ -846,7 +846,7 @@ impl AGCApp {
 
         for t in targets.iter().take(4) {
             let snip = t.one_line_summary();
-            let snip_trunc = if snip.len() > 38 { snip[..38].to_string() } else { snip };
+            let snip_trunc = truncate_chars(&snip, 38);
             lines.push(Line::from(vec![
                 Span::styled(format!(" • {}: ", t.short_id()), Style::default().fg(Color::Cyan)),
                 Span::styled(snip_trunc, Style::default().fg(Color::Gray)),
