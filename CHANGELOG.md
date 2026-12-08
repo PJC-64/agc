@@ -1,0 +1,26 @@
+# Changelog
+
+## [0.3.0] - 2026-12-08
+
+### Added
+- Hide sub-agent conversations by default in both the TUI and `agc --list`, with `--include-subagents` CLI flag and `s` keybind in TUI to toggle visibility.
+- `cargo install` instructions, CLI flags, data sources, and testing documentation in `README.md`.
+- Integration tests for UTF-8 truncation, `history.jsonl` / `presence/` deletion permissions, and transcript tail limiting.
+
+### Fixed
+- Character-safe UTF-8 truncation (`truncate_chars`, `prefix_chars`) in `--list`, `--view`, delete modal summaries, and ID/timestamp formatting to prevent panics on multi-byte characters.
+- Accurate wrapped-line scroll bounds in the transcript viewer (`Paragraph::line_count`) so long conversations scroll cleanly to the bottom.
+- SQLite `busy_timeout` (3s) on read and delete connections, accurate `deleted_count` tracking on partial failures, and preserved `0o600` permissions when rewriting `history.jsonl`.
+- Removed unused `EnableMouseCapture` / `DisableMouseCapture` so terminal text selection works normally.
+- Clamped `details_scroll` to the extended summary pane bounds and pruned stale `selected_ids` on refresh.
+- Removed unreachable `None` branches for `find_antigravity_executable`.
+- Updated `pin-project-lite` in `Cargo.lock` from yanked `0.2.17` to `0.2.19`.
+
+### Performance
+- Buffered only the last `max_turns` non-empty lines in `get_transcript_turns` before JSON parsing.
+- Cached formatted transcript `viewer_lines` instead of rebuilding them on every render tick.
+
+## [0.2.0] - 2026-10-26
+
+### Added
+- Rewrote `agc` as a standalone Rust binary using `ratatui`, `crossterm`, and `rusqlite` (preserving the original Python `curses` implementation in `python/` and tag `python-v1`).

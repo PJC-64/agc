@@ -11,7 +11,7 @@ use crate::ui::AGCApp;
 #[command(
     name = "agc",
     author = "Antigravity Developer",
-    version = "0.2.0",
+    version = env!("CARGO_PKG_VERSION"),
     about = "Antigravity Conversations (AGC) - High performance TUI and CLI manager for Antigravity conversations",
     after_help = "Interactive TUI Keybindings:
   ↑ / k, ↓ / j      Navigate conversations
