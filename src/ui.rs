@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Row, Table, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Row, Table, Wrap},
     Frame, Terminal,
 };
 use std::collections::HashSet;
@@ -710,7 +710,8 @@ impl AGCApp {
     fn draw_details(&mut self, f: &mut Frame, area: Rect) {
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Rgb(60, 60, 80)));
+            .border_type(BorderType::Thick)
+            .border_style(Style::default().fg(Color::Cyan));
 
         let inner_area = block.inner(area);
         f.render_widget(block, area);
