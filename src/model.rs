@@ -63,7 +63,11 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> String {
 }
 
 pub fn prefix_chars(s: &str, max_chars: usize) -> &str {
-    let end = s.char_indices().nth(max_chars).map(|(i, _)| i).unwrap_or(s.len());
+    let end = s
+        .char_indices()
+        .nth(max_chars)
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
     &s[..end]
 }
 
@@ -89,8 +93,12 @@ pub fn clean_xml_tags(text: &str) -> String {
     }
 
     // Fallback: strip remaining raw tags
-    cleaned = cleaned.replace("<USER_REQUEST>", "").replace("</USER_REQUEST>", "");
-    cleaned = cleaned.replace("<SYSTEM_MESSAGE>", "").replace("</SYSTEM_MESSAGE>", "");
+    cleaned = cleaned
+        .replace("<USER_REQUEST>", "")
+        .replace("</USER_REQUEST>", "");
+    cleaned = cleaned
+        .replace("<SYSTEM_MESSAGE>", "")
+        .replace("</SYSTEM_MESSAGE>", "");
     cleaned.trim().to_string()
 }
 

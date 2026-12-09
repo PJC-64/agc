@@ -84,8 +84,11 @@ impl AntigravityStorage {
                             DateTime::parse_from_rfc3339(&s)
                                 .map(|dt| dt.with_timezone(&Utc))
                                 .or_else(|_| {
-                                    chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S%.f%:z")
-                                        .map(|ndt| ndt.and_utc())
+                                    chrono::NaiveDateTime::parse_from_str(
+                                        &s,
+                                        "%Y-%m-%d %H:%M:%S%.f%:z",
+                                    )
+                                    .map(|ndt| ndt.and_utc())
                                 })
                                 .ok()
                         });
@@ -279,7 +282,10 @@ impl AntigravityStorage {
                                 conv.first_prompt = Some(clean);
                                 break;
                             }
-                        } else if t == "SYSTEM_MESSAGE" && !content.is_empty() && conv.first_prompt.is_none() {
+                        } else if t == "SYSTEM_MESSAGE"
+                            && !content.is_empty()
+                            && conv.first_prompt.is_none()
+                        {
                             let clean = clean_xml_tags(content);
                             if !clean.is_empty() {
                                 conv.first_prompt = Some(clean);
@@ -301,15 +307,20 @@ impl AntigravityStorage {
                             for line in text.lines() {
                                 if let Ok(val) = serde_json::from_str::<Value>(line) {
                                     let t = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                                    let src = val.get("source").and_then(|v| v.as_str()).unwrap_or("");
-                                    let content = val.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                                    let src =
+                                        val.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                                    let content =
+                                        val.get("content").and_then(|v| v.as_str()).unwrap_or("");
 
-                                    if (t == "USER_INPUT" || src == "USER_EXPLICIT") && !content.is_empty() {
+                                    if (t == "USER_INPUT" || src == "USER_EXPLICIT")
+                                        && !content.is_empty()
+                                    {
                                         let clean = clean_xml_tags(content);
                                         if !clean.is_empty() {
                                             conv.last_prompt = Some(clean);
                                         }
-                                    } else if t == "PLANNER_RESPONSE" && !content.trim().is_empty() {
+                                    } else if t == "PLANNER_RESPONSE" && !content.trim().is_empty()
+                                    {
                                         conv.last_response = Some(content.trim().to_string());
                                     }
                                 }
@@ -359,16 +370,27 @@ impl AntigravityStorage {
         let start_idx = total_nonempty.saturating_sub(tail_lines.len());
         for (offset, line) in tail_lines.into_iter().enumerate() {
             if let Ok(val) = serde_json::from_str::<Value>(&line) {
-                let raw_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let raw_type = val
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let src = val.get("source").and_then(|v| v.as_str()).unwrap_or("");
-                let ts = val.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let ts = val
+                    .get("created_at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let content = val.get("content").and_then(|v| v.as_str()).unwrap_or("");
 
                 let (role, cleaned) = if raw_type == "USER_INPUT" || src == "USER_EXPLICIT" {
                     ("USER".to_string(), clean_xml_tags(content))
                 } else if raw_type == "PLANNER_RESPONSE" {
                     ("ASSISTANT".to_string(), content.to_string())
-                } else if matches!(raw_type.as_str(), "GENERIC" | "TOOL_RESULT" | "CODE_ACTION" | "VIEW_FILE") {
+                } else if matches!(
+                    raw_type.as_str(),
+                    "GENERIC" | "TOOL_RESULT" | "CODE_ACTION" | "VIEW_FILE"
+                ) {
                     ("TOOL".to_string(), content.to_string())
                 } else if raw_type == "SYSTEM_MESSAGE" {
                     ("SYSTEM".to_string(), clean_xml_tags(content))
@@ -450,8 +472,12 @@ impl AntigravityStorage {
         // 3. Clean history.jsonl while preserving file permissions
         if self.history_path.is_file() {
             let id_set: HashSet<&str> = conv_ids.iter().map(|s| s.as_str()).collect();
-            let temp_path = self.data_dir.join(format!("history.jsonl.tmp.{}", std::process::id()));
-            let orig_perms = fs::metadata(&self.history_path).ok().map(|m| m.permissions());
+            let temp_path = self
+                .data_dir
+                .join(format!("history.jsonl.tmp.{}", std::process::id()));
+            let orig_perms = fs::metadata(&self.history_path)
+                .ok()
+                .map(|m| m.permissions());
 
             let rewrite_res: Result<()> = (|| {
                 let fin = File::open(&self.history_path)?;
@@ -548,7 +574,10 @@ pub fn find_antigravity_executable() -> PathBuf {
         let candidates = [
             home.join("bin").join("agy"),
             home.join(".local").join("bin").join("agy"),
-            home.join(".gemini").join("antigravity-cli").join("bin").join("agy"),
+            home.join(".gemini")
+                .join("antigravity-cli")
+                .join("bin")
+                .join("agy"),
             PathBuf::from("/usr/local/bin/agy"),
             PathBuf::from("/opt/homebrew/bin/agy"),
         ];

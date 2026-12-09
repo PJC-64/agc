@@ -84,12 +84,14 @@ impl AGCApp {
             self.conversations = convs;
         }
         let valid_ids: HashSet<&str> = self.conversations.iter().map(|c| c.id.as_str()).collect();
-        self.selected_ids.retain(|id| valid_ids.contains(id.as_str()));
+        self.selected_ids
+            .retain(|id| valid_ids.contains(id.as_str()));
         self.apply_filter();
         if !self.filtered_indices.is_empty() {
             self.cursor_idx = self.cursor_idx.min(self.filtered_indices.len() - 1);
             let real_idx = self.filtered_indices[self.cursor_idx];
-            self.storage.load_extended_summary(&mut self.conversations[real_idx]);
+            self.storage
+                .load_extended_summary(&mut self.conversations[real_idx]);
         } else {
             self.cursor_idx = 0;
         }
@@ -148,7 +150,6 @@ impl AGCApp {
         }
     }
 
-
     pub fn run(&mut self) -> Result<()> {
         enable_raw_mode()?;
         let mut stdout = stdout();
@@ -157,17 +158,16 @@ impl AGCApp {
         let mut terminal = Terminal::new(backend)?;
 
         self.load_data();
-        self.status_message = format!("Ready. {} conversation(s) loaded.", self.filtered_indices.len());
+        self.status_message = format!(
+            "Ready. {} conversation(s) loaded.",
+            self.filtered_indices.len()
+        );
 
         let res = self.run_event_loop(&mut terminal);
 
         // Restore terminal
         disable_raw_mode()?;
-        execute!(
-            terminal.backend_mut(),
-            LeaveAlternateScreen,
-            Show
-        )?;
+        execute!(terminal.backend_mut(), LeaveAlternateScreen, Show)?;
         terminal.show_cursor()?;
 
         res
@@ -201,7 +201,8 @@ impl AGCApp {
                             KeyCode::Enter | KeyCode::Char('e') => {
                                 if let Some(c) = self.current_conversation() {
                                     if c.is_active {
-                                        self.view_mode = ViewMode::OpenConfirm { from_viewer: false };
+                                        self.view_mode =
+                                            ViewMode::OpenConfirm { from_viewer: false };
                                     } else {
                                         self.execute_active_conversation(terminal)?;
                                     }
@@ -222,8 +223,15 @@ impl AGCApp {
                             KeyCode::Char('s') => {
                                 self.show_subagents = !self.show_subagents;
                                 self.apply_filter();
-                                let state = if self.show_subagents { "visible" } else { "hidden" };
-                                self.status_message = format!("Subagent sessions {state} ({} shown).", self.filtered_indices.len());
+                                let state = if self.show_subagents {
+                                    "visible"
+                                } else {
+                                    "hidden"
+                                };
+                                self.status_message = format!(
+                                    "Subagent sessions {state} ({} shown).",
+                                    self.filtered_indices.len()
+                                );
                             }
                             KeyCode::Char('/') => {
                                 self.search_buffer = self.search_query.clone();
@@ -235,14 +243,19 @@ impl AGCApp {
                                 self.table_scroll = 0;
                                 self.apply_filter();
                                 if let Some(&real_idx) = self.filtered_indices.first() {
-                                    self.storage.load_extended_summary(&mut self.conversations[real_idx]);
+                                    self.storage
+                                        .load_extended_summary(&mut self.conversations[real_idx]);
                                 }
                                 self.details_scroll = 0;
-                                self.status_message = format!("Sorted by {}.", self.sort_order.label());
+                                self.status_message =
+                                    format!("Sorted by {}.", self.sort_order.label());
                             }
                             KeyCode::Char('r') => {
                                 self.load_data();
-                                self.status_message = format!("Refreshed. {} conversation(s) found.", self.filtered_indices.len());
+                                self.status_message = format!(
+                                    "Refreshed. {} conversation(s) found.",
+                                    self.filtered_indices.len()
+                                );
                             }
                             KeyCode::Char('J') => {
                                 self.details_scroll = self.details_scroll.saturating_add(2);
@@ -260,13 +273,19 @@ impl AGCApp {
                                 self.viewer_scroll = self.viewer_scroll.saturating_sub(1);
                             }
                             KeyCode::Down | KeyCode::Char('j') => {
-                                self.viewer_scroll = self.viewer_scroll.saturating_add(1).min(self.viewer_max_scroll);
+                                self.viewer_scroll = self
+                                    .viewer_scroll
+                                    .saturating_add(1)
+                                    .min(self.viewer_max_scroll);
                             }
                             KeyCode::PageUp => {
                                 self.viewer_scroll = self.viewer_scroll.saturating_sub(15);
                             }
                             KeyCode::PageDown => {
-                                self.viewer_scroll = self.viewer_scroll.saturating_add(15).min(self.viewer_max_scroll);
+                                self.viewer_scroll = self
+                                    .viewer_scroll
+                                    .saturating_add(15)
+                                    .min(self.viewer_max_scroll);
                             }
                             KeyCode::Home | KeyCode::Char('g') => {
                                 self.viewer_scroll = 0;
@@ -277,11 +296,13 @@ impl AGCApp {
                             KeyCode::Enter | KeyCode::Char('e') => {
                                 if let Some(c) = self.current_conversation() {
                                     if c.is_active {
-                                        self.view_mode = ViewMode::OpenConfirm { from_viewer: true };
+                                        self.view_mode =
+                                            ViewMode::OpenConfirm { from_viewer: true };
                                     } else {
                                         self.execute_active_conversation(terminal)?;
                                         if let Some(c) = self.current_conversation() {
-                                            self.viewer_turns = self.storage.get_transcript_turns(&c.id, 500);
+                                            self.viewer_turns =
+                                                self.storage.get_transcript_turns(&c.id, 500);
                                             self.build_viewer_lines();
                                         }
                                     }
@@ -294,7 +315,10 @@ impl AGCApp {
                                 self.perform_deletion();
                                 self.view_mode = ViewMode::Main;
                             }
-                            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                            KeyCode::Char('n')
+                            | KeyCode::Char('N')
+                            | KeyCode::Esc
+                            | KeyCode::Char('q') => {
                                 self.status_message = "Deletion cancelled.".to_string();
                                 self.view_mode = ViewMode::Main;
                             }
@@ -305,7 +329,8 @@ impl AGCApp {
                                 self.execute_active_conversation(terminal)?;
                                 if from_viewer {
                                     if let Some(c) = self.current_conversation() {
-                                        self.viewer_turns = self.storage.get_transcript_turns(&c.id, 500);
+                                        self.viewer_turns =
+                                            self.storage.get_transcript_turns(&c.id, 500);
                                         self.build_viewer_lines();
                                     }
                                     self.view_mode = ViewMode::Viewer;
@@ -313,9 +338,17 @@ impl AGCApp {
                                     self.view_mode = ViewMode::Main;
                                 }
                             }
-                            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
-                                self.status_message = "Resume cancelled (session already open).".to_string();
-                                self.view_mode = if from_viewer { ViewMode::Viewer } else { ViewMode::Main };
+                            KeyCode::Char('n')
+                            | KeyCode::Char('N')
+                            | KeyCode::Esc
+                            | KeyCode::Char('q') => {
+                                self.status_message =
+                                    "Resume cancelled (session already open).".to_string();
+                                self.view_mode = if from_viewer {
+                                    ViewMode::Viewer
+                                } else {
+                                    ViewMode::Main
+                                };
                             }
                             _ => {}
                         },
@@ -324,7 +357,11 @@ impl AGCApp {
                                 self.search_query = self.search_buffer.clone();
                                 self.apply_filter();
                                 self.status_message = if !self.search_query.is_empty() {
-                                    format!("Filter: '{}' ({} matching)", self.search_query, self.filtered_indices.len())
+                                    format!(
+                                        "Filter: '{}' ({} matching)",
+                                        self.search_query,
+                                        self.filtered_indices.len()
+                                    )
                                 } else {
                                     "Filter cleared.".to_string()
                                 };
@@ -367,7 +404,8 @@ impl AGCApp {
             self.cursor_idx = new_idx;
             self.details_scroll = 0;
             let real_idx = self.filtered_indices[self.cursor_idx];
-            self.storage.load_extended_summary(&mut self.conversations[real_idx]);
+            self.storage
+                .load_extended_summary(&mut self.conversations[real_idx]);
         }
     }
 
@@ -380,12 +418,14 @@ impl AGCApp {
                 self.status_message = format!("Deselected {short}");
             } else {
                 self.selected_ids.insert(id);
-                self.status_message = format!("Selected {short} ({} selected)", self.selected_ids.len());
+                self.status_message =
+                    format!("Selected {short} ({} selected)", self.selected_ids.len());
             }
             if self.cursor_idx + 1 < self.filtered_indices.len() {
                 self.cursor_idx += 1;
                 let real_idx = self.filtered_indices[self.cursor_idx];
-                self.storage.load_extended_summary(&mut self.conversations[real_idx]);
+                self.storage
+                    .load_extended_summary(&mut self.conversations[real_idx]);
             }
         }
     }
@@ -407,7 +447,8 @@ impl AGCApp {
             self.status_message = "Deselected all conversations.".to_string();
         } else {
             self.selected_ids.extend(all_current);
-            self.status_message = format!("Selected all {} conversation(s).", self.selected_ids.len());
+            self.status_message =
+                format!("Selected all {} conversation(s).", self.selected_ids.len());
         }
     }
 
@@ -448,7 +489,9 @@ impl AGCApp {
                     "USER" => {
                         lines.push(Line::from(Span::styled(
                             "USER:",
-                            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
                         )));
                         for l in turn.content.lines() {
                             lines.push(Line::from(Span::styled(
@@ -460,7 +503,9 @@ impl AGCApp {
                     "ASSISTANT" => {
                         lines.push(Line::from(Span::styled(
                             "ANTIGRAVITY:",
-                            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(Color::Green)
+                                .add_modifier(Modifier::BOLD),
                         )));
                         for l in turn.content.lines() {
                             lines.push(Line::from(Span::styled(
@@ -472,7 +517,9 @@ impl AGCApp {
                     "TOOL" => {
                         lines.push(Line::from(Span::styled(
                             format!("TOOL ({}):", turn.raw_type),
-                            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD),
                         )));
                         let tool_lines: Vec<&str> = turn.content.lines().collect();
                         for l in tool_lines.iter().take(15) {
@@ -524,7 +571,8 @@ impl AGCApp {
                 if errors.is_empty() {
                     self.status_message = format!("Successfully deleted {count} conversation(s).");
                 } else {
-                    self.status_message = format!("Deleted {count} with warnings: {}", errors.join("; "));
+                    self.status_message =
+                        format!("Deleted {count} with warnings: {}", errors.join("; "));
                 }
             }
             Err(e) => {
@@ -533,7 +581,10 @@ impl AGCApp {
         }
     }
 
-    fn execute_active_conversation(&mut self, terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
+    fn execute_active_conversation(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    ) -> Result<()> {
         let (cid, summary) = match self.current_conversation() {
             Some(c) => (c.id.clone(), c.one_line_summary()),
             None => return Ok(()),
@@ -543,11 +594,7 @@ impl AGCApp {
 
         // Suspend terminal
         disable_raw_mode()?;
-        execute!(
-            terminal.backend_mut(),
-            LeaveAlternateScreen,
-            Show
-        )?;
+        execute!(terminal.backend_mut(), LeaveAlternateScreen, Show)?;
 
         println!("\n=======================================================");
         println!(" Resuming Antigravity Conversation: {cid}");
@@ -555,10 +602,7 @@ impl AGCApp {
         println!(" Executable: {}", exe.display());
         println!("=======================================================\n");
 
-        let status = Command::new(&exe)
-            .arg("--conversation")
-            .arg(&cid)
-            .status();
+        let status = Command::new(&exe).arg("--conversation").arg(&cid).status();
 
         if let Err(e) = status {
             eprintln!("\nError running antigravity: {e}");
@@ -569,11 +613,7 @@ impl AGCApp {
 
         // Resume terminal
         enable_raw_mode()?;
-        execute!(
-            terminal.backend_mut(),
-            EnterAlternateScreen,
-            Hide
-        )?;
+        execute!(terminal.backend_mut(), EnterAlternateScreen, Hide)?;
         terminal.clear()?;
 
         self.load_data();
@@ -613,12 +653,12 @@ impl AGCApp {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(1),       // Header
-                Constraint::Percentage(50),  // Main table
-                Constraint::Length(1),       // Divider
-                Constraint::Min(4),          // Extended summary
-                Constraint::Length(1),       // Status line
-                Constraint::Length(1),       // Footer shortcuts
+                Constraint::Length(1),      // Header
+                Constraint::Percentage(50), // Main table
+                Constraint::Length(1),      // Divider
+                Constraint::Min(4),         // Extended summary
+                Constraint::Length(1),      // Status line
+                Constraint::Length(1),      // Footer shortcuts
             ])
             .split(area);
 
@@ -631,12 +671,24 @@ impl AGCApp {
         let total_active = if self.show_subagents {
             self.conversations.len()
         } else {
-            self.conversations.iter().filter(|c| !c.is_subagent()).count()
+            self.conversations
+                .iter()
+                .filter(|c| !c.is_subagent())
+                .count()
         };
         let filter_info = if !self.search_query.is_empty() {
-            format!("Filter: '{}' ({}/{})", self.search_query, self.filtered_indices.len(), total_active)
+            format!(
+                "Filter: '{}' ({}/{})",
+                self.search_query,
+                self.filtered_indices.len(),
+                total_active
+            )
         } else if self.show_subagents {
-            format!("{}/{} [incl. subagents]", self.filtered_indices.len(), self.conversations.len())
+            format!(
+                "{}/{} [incl. subagents]",
+                self.filtered_indices.len(),
+                self.conversations.len()
+            )
         } else {
             format!("{}", self.filtered_indices.len())
         };
@@ -650,9 +702,24 @@ impl AGCApp {
         let sort_info = format!("Sort: {}", self.sort_order.label());
 
         let header_line = Line::from(vec![
-            Span::styled(" AGC ", Style::default().bg(Color::Blue).fg(Color::White).add_modifier(Modifier::BOLD)),
-            Span::styled(" Antigravity Conversations Manager ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(format!(" {sel_info}{filter_info} • {size_summary} • {sort_info} "), Style::default().bg(Color::Blue).fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                " AGC ",
+                Style::default()
+                    .bg(Color::Blue)
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " Antigravity Conversations Manager ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                format!(" {sel_info}{filter_info} • {size_summary} • {sort_info} "),
+                Style::default()
+                    .bg(Color::Blue)
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
         ]);
         let header = Paragraph::new(header_line).style(Style::default().bg(Color::Blue));
         f.render_widget(header, chunks[0]);
@@ -665,12 +732,27 @@ impl AGCApp {
         if self.cursor_idx < self.table_scroll {
             self.table_scroll = self.cursor_idx;
         } else if self.cursor_idx >= self.table_scroll + visible_rows {
-            self.table_scroll = self.cursor_idx.saturating_sub(visible_rows).saturating_add(1);
+            self.table_scroll = self
+                .cursor_idx
+                .saturating_sub(visible_rows)
+                .saturating_add(1);
         }
 
-        let header_row = Row::new(vec!["SEL", "ST", "ID", "LAST UPDATED", "STEPS", "SIZE", "SUMMARY"])
-            .style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::UNDERLINED))
-            .bottom_margin(0);
+        let header_row = Row::new(vec![
+            "SEL",
+            "ST",
+            "ID",
+            "LAST UPDATED",
+            "STEPS",
+            "SIZE",
+            "SUMMARY",
+        ])
+        .style(
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        )
+        .bottom_margin(0);
 
         let mut rows = Vec::new();
         for i in 0..visible_rows {
@@ -693,7 +775,10 @@ impl AGCApp {
             let size_str = format_bytes(conv.disk_bytes);
 
             let row_style = if is_cursor {
-                Style::default().bg(Color::Rgb(30, 60, 100)).fg(Color::White).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .bg(Color::Rgb(30, 60, 100))
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD)
             } else if is_sel {
                 Style::default().fg(Color::Yellow)
             } else {
@@ -701,23 +786,32 @@ impl AGCApp {
             };
 
             let sel_style = if is_sel {
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 row_style
             };
 
             let state_style = if conv.is_active {
                 if is_cursor {
-                    Style::default().bg(Color::Rgb(30, 60, 100)).fg(Color::LightGreen).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .bg(Color::Rgb(30, 60, 100))
+                        .fg(Color::LightGreen)
+                        .add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD)
                 }
             } else {
                 row_style
             };
 
             let id_style = if is_cursor {
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 row_style
             };
@@ -751,13 +845,20 @@ impl AGCApp {
 
         // 3. Section Divider
         let div_title = if let Some(c) = self.current_conversation() {
-            let steps = if c.step_count > 0 { format!(" ({} steps)", c.step_count) } else { String::new() };
+            let steps = if c.step_count > 0 {
+                format!(" ({} steps)", c.step_count)
+            } else {
+                String::new()
+            };
             format!("── Details: {}{} ──", c.short_id(), steps)
         } else {
             "── Details ──".to_string()
         };
-        let divider = Paragraph::new(div_title)
-            .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+        let divider = Paragraph::new(div_title).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        );
         f.render_widget(divider, chunks[2]);
 
         // 4. Extended Summary Details Pane
@@ -771,9 +872,15 @@ impl AGCApp {
             format!(" {}", self.status_message)
         };
         let status_style = if self.view_mode == ViewMode::SearchInput {
-            Style::default().bg(Color::Rgb(60, 30, 80)).fg(Color::White).add_modifier(Modifier::BOLD)
-        } else if self.status_message.contains("Success") || self.status_message.contains("Deleted") {
-            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+            Style::default()
+                .bg(Color::Rgb(60, 30, 80))
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD)
+        } else if self.status_message.contains("Success") || self.status_message.contains("Deleted")
+        {
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(Color::DarkGray)
         };
@@ -781,18 +888,55 @@ impl AGCApp {
         f.render_widget(status, chunks[4]);
 
         // 6. Shortcuts Footer
-        let sub_text = if self.show_subagents { "s: Hide Sub" } else { "s: Subagents" };
+        let sub_text = if self.show_subagents {
+            "s: Hide Sub"
+        } else {
+            "s: Subagents"
+        };
         let footer_line = Line::from(vec![
-            Span::styled(" [↵/e] Run ", Style::default().bg(Color::Blue).fg(Color::White).add_modifier(Modifier::BOLD)),
-            Span::styled(" [v] View ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [Space] Select ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [a] All ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [d] Delete ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(format!(" [{sub_text}] "), Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [o: Sort] ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [/] Find ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [J/K] Scroll Det ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(" [q] Quit ", Style::default().bg(Color::Blue).fg(Color::White)),
+            Span::styled(
+                " [↵/e] Run ",
+                Style::default()
+                    .bg(Color::Blue)
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " [v] View ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [Space] Select ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [a] All ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [d] Delete ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                format!(" [{sub_text}] "),
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [o: Sort] ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [/] Find ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [J/K] Scroll Det ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
+            Span::styled(
+                " [q] Quit ",
+                Style::default().bg(Color::Blue).fg(Color::White),
+            ),
         ]);
         let footer = Paragraph::new(footer_line).style(Style::default().bg(Color::Blue));
         f.render_widget(footer, chunks[5]);
@@ -810,7 +954,8 @@ impl AGCApp {
         let conv = match self.current_conversation() {
             Some(c) => c,
             None => {
-                let empty = Paragraph::new("No conversation selected.").style(Style::default().fg(Color::DarkGray));
+                let empty = Paragraph::new("No conversation selected.")
+                    .style(Style::default().fg(Color::DarkGray));
                 f.render_widget(empty, inner_area);
                 return;
             }
@@ -821,13 +966,22 @@ impl AGCApp {
         // Line 1: UUID, Steps, Size & Status
         lines.push(Line::from(vec![
             Span::styled("UUID:      ", Style::default().fg(Color::DarkGray)),
-            Span::styled(conv.id.clone(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                conv.id.clone(),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::styled(
                 format!(
                     "    Steps: {}    Size: {}    Status: {}",
                     conv.step_count,
                     format_bytes(conv.disk_bytes),
-                    if conv.status.is_empty() { "IDLE" } else { &conv.status }
+                    if conv.status.is_empty() {
+                        "IDLE"
+                    } else {
+                        &conv.status
+                    }
                 ),
                 Style::default().fg(Color::Gray),
             ),
@@ -841,7 +995,9 @@ impl AGCApp {
         if conv.is_active {
             updated_spans.push(Span::styled(
                 "    Session: ● Active in another shell",
-                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
             ));
         }
         lines.push(Line::from(updated_spans));
@@ -860,7 +1016,10 @@ impl AGCApp {
             lines.push(Line::from(vec![
                 Span::styled("Parent ID: ", Style::default().fg(Color::Yellow)),
                 Span::styled(conv.parent_id.clone(), Style::default().fg(Color::Yellow)),
-                Span::styled(format!("  (Nesting depth: {})", conv.nesting_depth), Style::default().fg(Color::DarkGray)),
+                Span::styled(
+                    format!("  (Nesting depth: {})", conv.nesting_depth),
+                    Style::default().fg(Color::DarkGray),
+                ),
             ]));
         }
 
@@ -876,36 +1035,62 @@ impl AGCApp {
         if !conv.title.is_empty() {
             lines.push(Line::from(vec![
                 Span::styled("Title:     ", Style::default().fg(Color::DarkGray)),
-                Span::styled(conv.title.clone(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    conv.title.clone(),
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                ),
             ]));
         }
 
         // First prompt
-        let prompt = conv.first_prompt.as_deref().unwrap_or(if !conv.preview.is_empty() { &conv.preview } else { "" });
+        let prompt = conv
+            .first_prompt
+            .as_deref()
+            .unwrap_or(if !conv.preview.is_empty() {
+                &conv.preview
+            } else {
+                ""
+            });
         if !prompt.is_empty() {
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("Initial Request / Task:", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(
+                "Initial Request / Task:",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )));
             for l in prompt.lines().take(8) {
-                lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(Color::White))));
+                lines.push(Line::from(Span::styled(
+                    format!("  {l}"),
+                    Style::default().fg(Color::White),
+                )));
             }
         }
 
         // Latest activity snippet
         if let Some(ref resp) = conv.last_response {
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("Latest Response Activity:", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
+            lines.push(Line::from(Span::styled(
+                "Latest Response Activity:",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            )));
             for l in resp.lines().take(6) {
                 let trim = l.trim();
                 if !trim.is_empty() {
-                    lines.push(Line::from(Span::styled(format!("  {trim}"), Style::default().fg(Color::Gray))));
+                    lines.push(Line::from(Span::styled(
+                        format!("  {trim}"),
+                        Style::default().fg(Color::Gray),
+                    )));
                 }
             }
         }
 
         let p = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let total_lines = p
-            .line_count(inner_area.width)
-            .min(u16::MAX as usize) as u16;
+        let total_lines = p.line_count(inner_area.width).min(u16::MAX as usize) as u16;
         let max_scroll = total_lines.saturating_sub(inner_area.height);
         self.details_scroll = self.details_scroll.min(max_scroll);
 
@@ -929,26 +1114,33 @@ impl AGCApp {
             .split(area);
 
         let content = Paragraph::new(self.viewer_lines.clone()).wrap(Wrap { trim: false });
-        let total_lines = content
-            .line_count(chunks[1].width)
-            .min(u16::MAX as usize) as u16;
+        let total_lines = content.line_count(chunks[1].width).min(u16::MAX as usize) as u16;
         let content_height = chunks[1].height;
         self.viewer_max_scroll = total_lines.saturating_sub(content_height);
         self.viewer_scroll = self.viewer_scroll.min(self.viewer_max_scroll);
 
         // Header
-        let header_str = format!(" Transcript: {short_id} — {summary} | Line {}/{} ", self.viewer_scroll + 1, total_lines);
-        let header = Paragraph::new(header_str)
-            .style(Style::default().bg(Color::Blue).fg(Color::White).add_modifier(Modifier::BOLD));
+        let header_str = format!(
+            " Transcript: {short_id} — {summary} | Line {}/{} ",
+            self.viewer_scroll + 1,
+            total_lines
+        );
+        let header = Paragraph::new(header_str).style(
+            Style::default()
+                .bg(Color::Blue)
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        );
         f.render_widget(header, chunks[0]);
 
         // Content
         f.render_widget(content.scroll((self.viewer_scroll, 0)), chunks[1]);
 
         // Footer
-        let footer_str = " [↑/↓/j/k] Scroll | [PgUp/PgDn] Page | [g/G] Top/Bottom | [e] Resume | [q/Esc] Back ";
-        let footer = Paragraph::new(footer_str)
-            .style(Style::default().bg(Color::Blue).fg(Color::White));
+        let footer_str =
+            " [↑/↓/j/k] Scroll | [PgUp/PgDn] Page | [g/G] Top/Bottom | [e] Resume | [q/Esc] Back ";
+        let footer =
+            Paragraph::new(footer_str).style(Style::default().bg(Color::Blue).fg(Color::White));
         f.render_widget(footer, chunks[2]);
     }
 
@@ -988,13 +1180,20 @@ impl AGCApp {
 
         let mut lines = Vec::new();
         lines.push(Line::from(Span::styled(
-            format!("Delete {count} conversation{}?", if count > 1 { "s" } else { "" }),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            format!(
+                "Delete {count} conversation{}?",
+                if count > 1 { "s" } else { "" }
+            ),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
         )));
         if active_count > 0 {
             lines.push(Line::from(Span::styled(
                 format!("⚠️  {active_count} currently open in another shell!"),
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
             )));
         }
         lines.push(Line::from(""));
@@ -1002,17 +1201,26 @@ impl AGCApp {
         for t in targets.iter().take(4) {
             let snip = t.one_line_summary();
             let snip_trunc = truncate_chars(&snip, 34);
-            let mut row_spans = vec![
-                Span::styled(format!(" • {}: ", t.short_id()), Style::default().fg(Color::Cyan)),
-            ];
+            let mut row_spans = vec![Span::styled(
+                format!(" • {}: ", t.short_id()),
+                Style::default().fg(Color::Cyan),
+            )];
             if t.is_active {
-                row_spans.push(Span::styled("[OPEN] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+                row_spans.push(Span::styled(
+                    "[OPEN] ",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ));
             }
             row_spans.push(Span::styled(snip_trunc, Style::default().fg(Color::Gray)));
             lines.push(Line::from(row_spans));
         }
         if count > 4 {
-            lines.push(Line::from(Span::styled(format!("   ... and {} more", count - 4), Style::default().fg(Color::DarkGray))));
+            lines.push(Line::from(Span::styled(
+                format!("   ... and {} more", count - 4),
+                Style::default().fg(Color::DarkGray),
+            )));
         }
 
         lines.push(Line::from(""));
@@ -1043,7 +1251,11 @@ impl AGCApp {
             .title(" ⚠️  SESSION ALREADY OPEN ")
             .title_alignment(Alignment::Center)
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            .border_style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
             .style(Style::default().bg(Color::Rgb(25, 25, 20)));
 
         let inner = block.inner(popup_area);
@@ -1052,14 +1264,21 @@ impl AGCApp {
         let snip = truncate_chars(&conv.one_line_summary(), 46);
         let lines = vec![
             Line::from(Span::styled(
-                format!("Conversation {} is active in another shell.", conv.short_id()),
-                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                format!(
+                    "Conversation {} is active in another shell.",
+                    conv.short_id()
+                ),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
             )),
             Line::from(Span::styled(snip, Style::default().fg(Color::Gray))),
             Line::from(""),
             Line::from(Span::styled(
                 "Resuming it here may cause conflicts. Continue? [y/N]: ",
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
             )),
         ];
 

@@ -133,7 +133,9 @@ pub fn run_cli() -> Result<()> {
     // 2. View specific conversation
     if let Some(ref cid) = args.view {
         let mut convs = storage.list_conversations()?;
-        let target = convs.iter_mut().find(|c| c.id == *cid || c.short_id() == cid);
+        let target = convs
+            .iter_mut()
+            .find(|c| c.id == *cid || c.short_id() == cid);
 
         match target {
             Some(c) => {
@@ -143,7 +145,14 @@ pub fn run_cli() -> Result<()> {
                 println!("Last Updated:    {}", c.formatted_date());
                 println!("Step Count:      {}", c.step_count);
                 println!("Disk Size:       {}", format_bytes(c.disk_bytes));
-                println!("Status:          {}", if c.status.is_empty() { "IDLE" } else { &c.status });
+                println!(
+                    "Status:          {}",
+                    if c.status.is_empty() {
+                        "IDLE"
+                    } else {
+                        &c.status
+                    }
+                );
                 if c.is_active {
                     println!("Session:         ACTIVE IN ANOTHER SHELL");
                 }
@@ -211,7 +220,10 @@ pub fn run_cli() -> Result<()> {
         }
 
         if !args.yes {
-            println!("Are you sure you want to delete {} conversation(s)?", matched_ids.len());
+            println!(
+                "Are you sure you want to delete {} conversation(s)?",
+                matched_ids.len()
+            );
             for m in &matched_ids {
                 let active_note = if storage.is_conversation_active(m) {
                     " [OPEN IN ANOTHER SHELL]"

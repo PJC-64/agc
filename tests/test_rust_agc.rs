@@ -1,4 +1,6 @@
-use agc::model::{clean_xml_tags, format_bytes, prefix_chars, truncate_chars, Conversation, SortOrder};
+use agc::model::{
+    clean_xml_tags, format_bytes, prefix_chars, truncate_chars, Conversation, SortOrder,
+};
 use agc::storage::AntigravityStorage;
 use chrono::DateTime;
 use rusqlite::Connection;
@@ -73,7 +75,8 @@ fn test_storage_crud() {
             nesting_depth INTEGER
         );",
         [],
-    ).unwrap();
+    )
+    .unwrap();
 
     conn.execute(
         "INSERT INTO conversation_summaries VALUES (
@@ -81,11 +84,15 @@ fn test_storage_crud() {
             '[\"file:///Users/test/dev\"]', 'IDLE', '', '', '', '', 0
         );",
         [],
-    ).unwrap();
+    )
+    .unwrap();
     drop(conn);
 
     // Create mock brain transcript
-    let c1_logs = brain_dir.join("test-1111-2222").join(".system_generated").join("logs");
+    let c1_logs = brain_dir
+        .join("test-1111-2222")
+        .join(".system_generated")
+        .join("logs");
     fs::create_dir_all(&c1_logs).unwrap();
     let mut f = File::create(c1_logs.join("transcript.jsonl")).unwrap();
     writeln!(f, "{{\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"content\":\"<USER_REQUEST>Implement feature X</USER_REQUEST>\",\"created_at\":\"2026-10-24T10:00:00Z\"}}").unwrap();
@@ -105,7 +112,10 @@ fn test_storage_crud() {
     // 2. Extended summary
     storage.load_extended_summary(&mut list[0]);
     assert_eq!(list[0].first_prompt.as_deref(), Some("Implement feature X"));
-    assert_eq!(list[0].last_response.as_deref(), Some("Feature X implemented successfully."));
+    assert_eq!(
+        list[0].last_response.as_deref(),
+        Some("Feature X implemented successfully.")
+    );
 
     // 3. Transcript turns
     let turns = storage.get_transcript_turns("test-1111-2222", 10);
@@ -115,7 +125,9 @@ fn test_storage_crud() {
     assert_eq!(turns[1].role, "ASSISTANT");
 
     // 4. Delete
-    let (deleted, errors) = storage.delete_conversations(&["test-1111-2222".to_string()]).unwrap();
+    let (deleted, errors) = storage
+        .delete_conversations(&["test-1111-2222".to_string()])
+        .unwrap();
     assert_eq!(deleted, 1);
     assert!(errors.is_empty());
 
@@ -204,8 +216,16 @@ fn test_delete_cleans_history_and_presence_preserving_perms() {
     let history_path = temp_dir.join("history.jsonl");
     {
         let mut f = File::create(&history_path).unwrap();
-        writeln!(f, "{{\"conversationId\":\"conv-del\",\"display\":\"delete me\"}}").unwrap();
-        writeln!(f, "{{\"conversationId\":\"conv-keep\",\"display\":\"keep me\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"conversationId\":\"conv-del\",\"display\":\"delete me\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"conversationId\":\"conv-keep\",\"display\":\"keep me\"}}"
+        )
+        .unwrap();
     }
     #[cfg(unix)]
     {
@@ -214,7 +234,9 @@ fn test_delete_cleans_history_and_presence_preserving_perms() {
     }
 
     let storage = AntigravityStorage::new(Some(temp_dir.clone()));
-    let (deleted, errors) = storage.delete_conversations(&["conv-del".to_string()]).unwrap();
+    let (deleted, errors) = storage
+        .delete_conversations(&["conv-del".to_string()])
+        .unwrap();
     assert_eq!(deleted, 1);
     assert!(errors.is_empty());
 
@@ -239,7 +261,11 @@ fn test_delete_cleans_history_and_presence_preserving_perms() {
 fn test_transcript_turns_tail_limit() {
     let temp_dir = std::env::temp_dir().join(format!("agc_test_tail_{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp_dir);
-    let logs = temp_dir.join("brain").join("conv-tail").join(".system_generated").join("logs");
+    let logs = temp_dir
+        .join("brain")
+        .join("conv-tail")
+        .join(".system_generated")
+        .join("logs");
     fs::create_dir_all(&logs).unwrap();
 
     let mut f = File::create(logs.join("transcript.jsonl")).unwrap();
