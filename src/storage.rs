@@ -117,6 +117,7 @@ impl AntigravityStorage {
                             last_response: None,
                             artifacts: Vec::new(),
                             extended_loaded: false,
+                            is_active: false,
                         })
                     });
 
@@ -163,6 +164,7 @@ impl AntigravityStorage {
                                         last_response: None,
                                         artifacts: Vec::new(),
                                         extended_loaded: false,
+                                        is_active: false,
                                     },
                                 );
                             }
@@ -173,8 +175,33 @@ impl AntigravityStorage {
         }
 
         let mut conversations: Vec<Conversation> = conv_map.into_values().collect();
+        for c in &mut conversations {
+            c.is_active = self.is_conversation_active(&c.id);
+        }
         conversations.sort_by(|a, b| b.last_modified.cmp(&a.last_modified));
         Ok(conversations)
+    }
+
+    pub fn is_conversation_active(&self, conv_id: &str) -> bool {
+        let lock_path = self.presence_dir.join(format!("{conv_id}.lock"));
+        if !lock_path.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            if let Ok(file) = File::open(&lock_path) {
+                let fd = file.as_raw_fd();
+                let rc = unsafe { libc::flock(fd, libc::LOCK_SH | libc::LOCK_NB) };
+                if rc == 0 {
+                    unsafe { libc::flock(fd, libc::LOCK_UN) };
+                    return false;
+                }
+                let err = std::io::Error::last_os_error();
+                return err.raw_os_error() == Some(libc::EWOULDBLOCK);
+            }
+        }
+        false
     }
 
     pub fn load_extended_summary(&self, conv: &mut Conversation) {

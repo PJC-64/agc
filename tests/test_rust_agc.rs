@@ -34,6 +34,7 @@ fn test_conversation_model() {
         last_response: None,
         artifacts: vec!["plan.md".to_string()],
         extended_loaded: false,
+        is_active: false,
     };
 
     assert_eq!(conv.short_id(), "bff8864c");
@@ -143,6 +144,7 @@ fn test_subagent_detection_and_filtering() {
         last_response: None,
         artifacts: Vec::new(),
         extended_loaded: false,
+        is_active: false,
     };
 
     let subagent1 = Conversation {
@@ -163,6 +165,7 @@ fn test_subagent_detection_and_filtering() {
         last_response: None,
         artifacts: Vec::new(),
         extended_loaded: false,
+        is_active: false,
     };
 
     assert!(!top_level.is_subagent());
@@ -253,6 +256,40 @@ fn test_transcript_turns_tail_limit() {
     assert_eq!(turns[0].content, "msg 3");
     assert_eq!(turns[1].index, 4);
     assert_eq!(turns[1].content, "msg 4");
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_active_conversation_flock() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_flock_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let presence_dir = temp_dir.join("presence");
+    fs::create_dir_all(&presence_dir).unwrap();
+
+    let locked_path = presence_dir.join("conv-locked.lock");
+    let unlocked_path = presence_dir.join("conv-unlocked.lock");
+    File::create(&locked_path).unwrap();
+    File::create(&unlocked_path).unwrap();
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+    assert!(!storage.is_conversation_active("conv-missing"));
+    assert!(!storage.is_conversation_active("conv-unlocked"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let lock_file = File::open(&locked_path).unwrap();
+        let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        assert_eq!(rc, 0);
+
+        assert!(storage.is_conversation_active("conv-locked"));
+        assert!(!storage.is_conversation_active("conv-unlocked"));
+
+        unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_UN) };
+        drop(lock_file);
+        assert!(!storage.is_conversation_active("conv-locked"));
+    }
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

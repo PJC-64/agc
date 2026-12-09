@@ -74,17 +74,18 @@ pub fn run_cli() -> Result<()> {
             return Ok(());
         }
         println!("Total: {} conversation(s)\n", convs.len());
-        println!("{:<10} {:<17} {:<8} {}", "ID", "LAST UPDATED", "STEPS", "SUMMARY");
-        println!("{}", "-".repeat(78));
+        println!("{:<10} {:<6} {:<17} {:<8} {}", "ID", "STATE", "LAST UPDATED", "STEPS", "SUMMARY");
+        println!("{}", "-".repeat(85));
         for c in convs {
             let steps = if c.step_count > 0 {
                 format!("{}", c.step_count)
             } else {
                 "-".to_string()
             };
+            let state = if c.is_active { "OPEN" } else { "-" };
             let snip = c.one_line_summary();
             let snip_trunc = truncate_chars(&snip, 45);
-            println!("{:<10} {:<17} {:<8} {}", c.short_id(), c.formatted_date(), steps, snip_trunc);
+            println!("{:<10} {:<6} {:<17} {:<8} {}", c.short_id(), state, c.formatted_date(), steps, snip_trunc);
         }
         return Ok(());
     }
@@ -102,6 +103,9 @@ pub fn run_cli() -> Result<()> {
                 println!("Last Updated:    {}", c.formatted_date());
                 println!("Step Count:      {}", c.step_count);
                 println!("Status:          {}", if c.status.is_empty() { "IDLE" } else { &c.status });
+                if c.is_active {
+                    println!("Session:         ACTIVE IN ANOTHER SHELL");
+                }
                 if !c.clean_workspace().is_empty() {
                     println!("Workspace:       {}", c.clean_workspace());
                 }
@@ -168,7 +172,12 @@ pub fn run_cli() -> Result<()> {
         if !args.yes {
             println!("Are you sure you want to delete {} conversation(s)?", matched_ids.len());
             for m in &matched_ids {
-                println!("  - {m}");
+                let active_note = if storage.is_conversation_active(m) {
+                    " [OPEN IN ANOTHER SHELL]"
+                } else {
+                    ""
+                };
+                println!("  - {m}{active_note}");
             }
             print!("Type 'yes' to confirm: ");
             std::io::Write::flush(&mut std::io::stdout())?;

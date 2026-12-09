@@ -73,6 +73,8 @@ pub struct Conversation {
     pub last_response: Option<String>,
     pub artifacts: Vec<String>,
     pub extended_loaded: bool,
+    #[serde(default)]
+    pub is_active: bool,
 }
 
 impl Conversation {
