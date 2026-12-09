@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- Active session detection via non-blocking `flock` on `~/.gemini/antigravity-cli/presence/<id>.lock`.
+- `OPEN` status indicator in the TUI table (`ST` column), `agc --list` (`STATE` column), `agc --view`, and the Extended Summary details pane (`Session: ● Active in another shell`).
+- Safety warnings before resuming (`SESSION ALREADY OPEN` modal) or deleting (`[OPEN]` warning in TUI and CLI delete prompts) conversations currently open in another shell.
+- Unit test (`test_active_conversation_flock`) covering locked vs unlocked presence files.
+
+### Changed
+- Thickened (`BorderType::Thick`) and brightened (`Color::Cyan`) the Extended Summary details pane border for clearer visual separation.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
