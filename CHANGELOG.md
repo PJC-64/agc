@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.1] - 2026-12-09
+
+### Fixed
+- Resolved all `cargo clippy` warnings (`print_literal`, `unnecessary_sort_by`, `implicit_saturating_sub`, `lines_filter_map_ok`).
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
