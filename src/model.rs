@@ -16,6 +16,48 @@ fn get_regexes() -> &'static (Regex, Regex, Regex, Regex) {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Recent,
+    Size,
+    Steps,
+}
+
+impl SortOrder {
+    pub fn next(self) -> Self {
+        match self {
+            SortOrder::Recent => SortOrder::Size,
+            SortOrder::Size => SortOrder::Steps,
+            SortOrder::Steps => SortOrder::Recent,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortOrder::Recent => "Recent",
+            SortOrder::Size => "Size",
+            SortOrder::Steps => "Steps",
+        }
+    }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 pub fn truncate_chars(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
@@ -75,6 +117,8 @@ pub struct Conversation {
     pub extended_loaded: bool,
     #[serde(default)]
     pub is_active: bool,
+    #[serde(default)]
+    pub disk_bytes: u64,
 }
 
 impl Conversation {

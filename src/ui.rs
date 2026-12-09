@@ -13,12 +13,13 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Row, Table, Wrap},
     Frame, Terminal,
 };
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::io::{stdout, Stdout};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::model::{truncate_chars, Conversation, TranscriptTurn};
+use crate::model::{format_bytes, truncate_chars, Conversation, SortOrder, TranscriptTurn};
 use crate::storage::{find_antigravity_executable, AntigravityStorage};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub struct AGCApp {
     pub search_query: String,
     pub search_buffer: String,
     pub show_subagents: bool,
+    pub sort_order: SortOrder,
     pub status_message: String,
 
     pub view_mode: ViewMode,
@@ -67,6 +69,7 @@ impl AGCApp {
             search_query: String::new(),
             search_buffer: String::new(),
             show_subagents: false,
+            sort_order: SortOrder::Recent,
             status_message: String::new(),
             view_mode: ViewMode::Main,
             viewer_turns: Vec::new(),
@@ -114,6 +117,18 @@ impl AGCApp {
             })
             .map(|(i, _)| i)
             .collect();
+
+        match self.sort_order {
+            SortOrder::Recent => self
+                .filtered_indices
+                .sort_by_key(|&i| Reverse(self.conversations[i].last_modified)),
+            SortOrder::Size => self
+                .filtered_indices
+                .sort_by_key(|&i| Reverse(self.conversations[i].disk_bytes)),
+            SortOrder::Steps => self
+                .filtered_indices
+                .sort_by_key(|&i| Reverse(self.conversations[i].step_count)),
+        }
 
         if self.cursor_idx >= self.filtered_indices.len() {
             self.cursor_idx = if !self.filtered_indices.is_empty() {
@@ -213,6 +228,17 @@ impl AGCApp {
                             KeyCode::Char('/') => {
                                 self.search_buffer = self.search_query.clone();
                                 self.view_mode = ViewMode::SearchInput;
+                            }
+                            KeyCode::Char('o') => {
+                                self.sort_order = self.sort_order.next();
+                                self.cursor_idx = 0;
+                                self.table_scroll = 0;
+                                self.apply_filter();
+                                if let Some(&real_idx) = self.filtered_indices.first() {
+                                    self.storage.load_extended_summary(&mut self.conversations[real_idx]);
+                                }
+                                self.details_scroll = 0;
+                                self.status_message = format!("Sorted by {}.", self.sort_order.label());
                             }
                             KeyCode::Char('r') => {
                                 self.load_data();
@@ -615,10 +641,18 @@ impl AGCApp {
             format!("{}", self.filtered_indices.len())
         };
 
+        let total_bytes: u64 = self
+            .filtered_indices
+            .iter()
+            .map(|&i| self.conversations[i].disk_bytes)
+            .sum();
+        let size_summary = format_bytes(total_bytes);
+        let sort_info = format!("Sort: {}", self.sort_order.label());
+
         let header_line = Line::from(vec![
             Span::styled(" AGC ", Style::default().bg(Color::Blue).fg(Color::White).add_modifier(Modifier::BOLD)),
             Span::styled(" Antigravity Conversations Manager ", Style::default().bg(Color::Blue).fg(Color::White)),
-            Span::styled(format!(" {sel_info}{filter_info} "), Style::default().bg(Color::Blue).fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {sel_info}{filter_info} • {size_summary} • {sort_info} "), Style::default().bg(Color::Blue).fg(Color::Yellow).add_modifier(Modifier::BOLD)),
         ]);
         let header = Paragraph::new(header_line).style(Style::default().bg(Color::Blue));
         f.render_widget(header, chunks[0]);
@@ -634,7 +668,7 @@ impl AGCApp {
             self.table_scroll = self.cursor_idx.saturating_sub(visible_rows).saturating_add(1);
         }
 
-        let header_row = Row::new(vec!["SEL", "ST", "ID", "LAST UPDATED", "STEPS", "SUMMARY"])
+        let header_row = Row::new(vec!["SEL", "ST", "ID", "LAST UPDATED", "STEPS", "SIZE", "SUMMARY"])
             .style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::UNDERLINED))
             .bottom_margin(0);
 
@@ -656,6 +690,7 @@ impl AGCApp {
             } else {
                 "-".to_string()
             };
+            let size_str = format_bytes(conv.disk_bytes);
 
             let row_style = if is_cursor {
                 Style::default().bg(Color::Rgb(30, 60, 100)).fg(Color::White).add_modifier(Modifier::BOLD)
@@ -693,6 +728,7 @@ impl AGCApp {
                 Span::styled(conv.short_id().to_string(), id_style),
                 Span::styled(conv.formatted_date(), row_style),
                 Span::styled(steps_str, row_style),
+                Span::styled(size_str, row_style),
                 Span::styled(conv.one_line_summary(), row_style),
             ]));
         }
@@ -702,6 +738,7 @@ impl AGCApp {
             Constraint::Length(5),
             Constraint::Length(10),
             Constraint::Length(18),
+            Constraint::Length(7),
             Constraint::Length(9),
             Constraint::Min(20),
         ];
@@ -752,6 +789,7 @@ impl AGCApp {
             Span::styled(" [a] All ", Style::default().bg(Color::Blue).fg(Color::White)),
             Span::styled(" [d] Delete ", Style::default().bg(Color::Blue).fg(Color::White)),
             Span::styled(format!(" [{sub_text}] "), Style::default().bg(Color::Blue).fg(Color::White)),
+            Span::styled(" [o: Sort] ", Style::default().bg(Color::Blue).fg(Color::White)),
             Span::styled(" [/] Find ", Style::default().bg(Color::Blue).fg(Color::White)),
             Span::styled(" [J/K] Scroll Det ", Style::default().bg(Color::Blue).fg(Color::White)),
             Span::styled(" [q] Quit ", Style::default().bg(Color::Blue).fg(Color::White)),
@@ -780,11 +818,19 @@ impl AGCApp {
 
         let mut lines = Vec::new();
 
-        // Line 1: UUID & Status
+        // Line 1: UUID, Steps, Size & Status
         lines.push(Line::from(vec![
             Span::styled("UUID:      ", Style::default().fg(Color::DarkGray)),
             Span::styled(conv.id.clone(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
-            Span::styled(format!("    Steps: {}    Status: {}", conv.step_count, if conv.status.is_empty() { "IDLE" } else { &conv.status }), Style::default().fg(Color::Gray)),
+            Span::styled(
+                format!(
+                    "    Steps: {}    Size: {}    Status: {}",
+                    conv.step_count,
+                    format_bytes(conv.disk_bytes),
+                    if conv.status.is_empty() { "IDLE" } else { &conv.status }
+                ),
+                Style::default().fg(Color::Gray),
+            ),
         ]));
 
         // Line 2: Timestamps & active session indicator

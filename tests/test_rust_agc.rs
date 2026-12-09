@@ -1,4 +1,4 @@
-use agc::model::{clean_xml_tags, prefix_chars, truncate_chars, Conversation};
+use agc::model::{clean_xml_tags, format_bytes, prefix_chars, truncate_chars, Conversation, SortOrder};
 use agc::storage::AntigravityStorage;
 use chrono::DateTime;
 use rusqlite::Connection;
@@ -35,6 +35,7 @@ fn test_conversation_model() {
         artifacts: vec!["plan.md".to_string()],
         extended_loaded: false,
         is_active: false,
+        disk_bytes: 0,
     };
 
     assert_eq!(conv.short_id(), "bff8864c");
@@ -145,6 +146,7 @@ fn test_subagent_detection_and_filtering() {
         artifacts: Vec::new(),
         extended_loaded: false,
         is_active: false,
+        disk_bytes: 0,
     };
 
     let subagent1 = Conversation {
@@ -166,6 +168,7 @@ fn test_subagent_detection_and_filtering() {
         artifacts: Vec::new(),
         extended_loaded: false,
         is_active: false,
+        disk_bytes: 0,
     };
 
     assert!(!top_level.is_subagent());
@@ -290,6 +293,44 @@ fn test_active_conversation_flock() {
         drop(lock_file);
         assert!(!storage.is_conversation_active("conv-locked"));
     }
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_format_bytes_and_sort_order() {
+    assert_eq!(format_bytes(0), "0 B");
+    assert_eq!(format_bytes(512), "512 B");
+    assert_eq!(format_bytes(2048), "2 KB");
+    assert_eq!(format_bytes(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
+    assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+
+    assert_eq!(SortOrder::Recent.next(), SortOrder::Size);
+    assert_eq!(SortOrder::Size.next(), SortOrder::Steps);
+    assert_eq!(SortOrder::Steps.next(), SortOrder::Recent);
+}
+
+#[test]
+fn test_disk_bytes_calculation() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_size_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let brain_logs = temp_dir
+        .join("brain")
+        .join("conv-size")
+        .join(".system_generated")
+        .join("logs");
+    let convs_dir = temp_dir.join("conversations");
+    fs::create_dir_all(&brain_logs).unwrap();
+    fs::create_dir_all(&convs_dir).unwrap();
+
+    fs::write(convs_dir.join("conv-size.db"), vec![b'a'; 1000]).unwrap();
+    fs::write(convs_dir.join("conv-size.db-wal"), vec![b'b'; 500]).unwrap();
+    fs::write(brain_logs.join("transcript.jsonl"), vec![b'c'; 250]).unwrap();
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+    let list = storage.list_conversations().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].disk_bytes, 1750);
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

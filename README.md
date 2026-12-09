@@ -80,6 +80,7 @@ agc
 | `v` | Open scrollable transcript viewer |
 | `d` / `Delete` | Delete highlighted conversation (or all selected conversations) |
 | `s` | Toggle sub-agent sessions visibility (hidden by default) |
+| `o` | Cycle sort order (`Recent`, `Size`, `Steps`) |
 | `/` | Live search / filter (`Enter` to apply, `Esc` to clear) |
 | `r` | Refresh conversation list from disk and database |
 | `J` / `K` (or `Ctrl-D` / `Ctrl-U`) | Scroll extended summary details pane |
@@ -90,6 +91,10 @@ agc
 ```bash
 # List top-level conversations in table format
 agc --list
+
+# Sort conversations by disk size or step count
+agc --list --sort size
+agc --sort steps
 
 # Include sub-agent conversations in TUI or --list
 agc --list --include-subagents

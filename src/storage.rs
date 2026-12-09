@@ -118,6 +118,7 @@ impl AntigravityStorage {
                             artifacts: Vec::new(),
                             extended_loaded: false,
                             is_active: false,
+                            disk_bytes: 0,
                         })
                     });
 
@@ -165,6 +166,7 @@ impl AntigravityStorage {
                                         artifacts: Vec::new(),
                                         extended_loaded: false,
                                         is_active: false,
+                                        disk_bytes: 0,
                                     },
                                 );
                             }
@@ -174,12 +176,38 @@ impl AntigravityStorage {
             }
         }
 
+        let conv_file_sizes = self.collect_conversations_dir_sizes();
         let mut conversations: Vec<Conversation> = conv_map.into_values().collect();
         for c in &mut conversations {
             c.is_active = self.is_conversation_active(&c.id);
+            let db_bytes = conv_file_sizes.get(&c.id).copied().unwrap_or(0);
+            let brain_bytes = dir_size(&self.brain_dir.join(&c.id));
+            c.disk_bytes = db_bytes.saturating_add(brain_bytes);
         }
         conversations.sort_by_key(|a| std::cmp::Reverse(a.last_modified));
         Ok(conversations)
+    }
+
+    fn collect_conversations_dir_sizes(&self) -> HashMap<String, u64> {
+        let mut sizes: HashMap<String, u64> = HashMap::new();
+        let Ok(entries) = fs::read_dir(&self.conversations_dir) else {
+            return sizes;
+        };
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() {
+                    if let Some(fname) = entry.file_name().to_str() {
+                        if let Some(cid) = fname.split('.').next() {
+                            if !cid.is_empty() {
+                                let total = sizes.entry(cid.to_string()).or_insert(0);
+                                *total = total.saturating_add(meta.len());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        sizes
     }
 
     pub fn is_conversation_active(&self, conv_id: &str) -> bool {
@@ -461,6 +489,30 @@ impl AntigravityStorage {
 
         Ok((deleted_count, errors))
     }
+}
+
+fn dir_size(root: &Path) -> u64 {
+    if !root.is_dir() {
+        return 0;
+    }
+    let mut total: u64 = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 
 fn remove_prefixed_files(dir: &Path, prefix: &str, errors: &mut Vec<String>) -> bool {
