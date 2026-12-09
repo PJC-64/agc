@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- Per-conversation disk size calculation (`conversations/<id>*` + `brain/<id>/`), shown in the `SIZE` column (`agc` TUI and `agc --list`), TUI header total, Extended Summary pane, and `agc --view`.
+- Sort order cycling via `o` in the TUI (`Recent`, `Size`, `Steps`) and `--sort <recent|size|steps>` CLI option.
+- Unit tests (`test_format_bytes_and_sort_order`, `test_disk_bytes_calculation`) and updated `README.md` documentation.
+
+### Changed
+- Formatted all Rust source and test files with `rustfmt`.
+
 ## [0.4.1] - 2026-12-09
 
 ### Fixed
