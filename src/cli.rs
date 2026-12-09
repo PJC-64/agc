@@ -74,7 +74,7 @@ pub fn run_cli() -> Result<()> {
             return Ok(());
         }
         println!("Total: {} conversation(s)\n", convs.len());
-        println!("{:<10} {:<6} {:<17} {:<8} {}", "ID", "STATE", "LAST UPDATED", "STEPS", "SUMMARY");
+        println!("{:<10} {:<6} {:<17} {:<8} SUMMARY", "ID", "STATE", "LAST UPDATED", "STEPS");
         println!("{}", "-".repeat(85));
         for c in convs {
             let steps = if c.step_count > 0 {

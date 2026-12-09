@@ -178,7 +178,7 @@ impl AntigravityStorage {
         for c in &mut conversations {
             c.is_active = self.is_conversation_active(&c.id);
         }
-        conversations.sort_by(|a, b| b.last_modified.cmp(&a.last_modified));
+        conversations.sort_by_key(|a| std::cmp::Reverse(a.last_modified));
         Ok(conversations)
     }
 
@@ -265,7 +265,7 @@ impl AntigravityStorage {
             if let Ok(mut file) = File::open(&transcript_path) {
                 if let Ok(metadata) = file.metadata() {
                     let len = metadata.len();
-                    let seek_pos = if len > 131_072 { len - 131_072 } else { 0 };
+                    let seek_pos = len.saturating_sub(131_072);
                     if file.seek(SeekFrom::Start(seek_pos)).is_ok() {
                         let mut buf = Vec::new();
                         if file.read_to_end(&mut buf).is_ok() {
@@ -316,7 +316,7 @@ impl AntigravityStorage {
 
         if let Ok(file) = File::open(&transcript_path) {
             let reader = BufReader::new(file);
-            for line in reader.lines().flatten() {
+            for line in reader.lines().map_while(Result::ok) {
                 if line.trim().is_empty() {
                     continue;
                 }
