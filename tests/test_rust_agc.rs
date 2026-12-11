@@ -2,6 +2,7 @@ use agc::model::{
     clean_xml_tags, format_bytes, prefix_chars, truncate_chars, Conversation, SortOrder,
 };
 use agc::storage::AntigravityStorage;
+use agc::ui::AGCApp;
 use chrono::DateTime;
 use rusqlite::Connection;
 use std::fs::{self, File};
@@ -357,6 +358,99 @@ fn test_disk_bytes_calculation() {
     let list = storage.list_conversations().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].disk_bytes, 1750);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_corrupt_db_returns_error() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_corrupt_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+    fs::write(
+        temp_dir.join("conversation_summaries.db"),
+        b"not a sqlite file",
+    )
+    .unwrap();
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+    assert!(storage.list_conversations().is_err());
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_ui_app_filter_loads_extended_and_prunes_selections() {
+    let temp_dir = std::env::temp_dir().join(format!("agc_test_ui_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let brain_dir = temp_dir.join("brain");
+    let convs_dir = temp_dir.join("conversations");
+    fs::create_dir_all(&brain_dir).unwrap();
+    fs::create_dir_all(&convs_dir).unwrap();
+
+    let db_path = temp_dir.join("conversation_summaries.db");
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            step_count INTEGER,
+            last_modified_time datetime,
+            workspace_uris TEXT,
+            status TEXT,
+            source TEXT,
+            project_id TEXT,
+            agent_name TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER
+        );",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES
+        ('conv-alpha', 'Alpha Task', '', 10, '2026-12-11 08:00:00+00:00', '[]', 'IDLE', '', '', '', '', 0),
+        ('conv-beta',  'Beta Task',  '', 50, '2026-12-10 08:00:00+00:00', '[]', 'IDLE', '', '', '', '', 0);",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let beta_logs = brain_dir
+        .join("conv-beta")
+        .join(".system_generated")
+        .join("logs");
+    fs::create_dir_all(&beta_logs).unwrap();
+    let mut f = File::create(beta_logs.join("transcript.jsonl")).unwrap();
+    writeln!(
+        f,
+        "{{\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"content\":\"<USER_REQUEST>Beta prompt</USER_REQUEST>\",\"created_at\":\"2026-12-10T08:00:00Z\"}}"
+    )
+    .unwrap();
+    fs::write(convs_dir.join("conv-beta.db"), vec![0u8; 4096]).unwrap();
+
+    let storage = AntigravityStorage::new(Some(temp_dir.clone()));
+    let mut app = AGCApp::new(storage);
+    app.selected_ids.insert("conv-deleted".to_string());
+    app.selected_ids.insert("conv-alpha".to_string());
+    app.load_data();
+
+    assert!(!app.selected_ids.contains("conv-deleted"));
+    assert!(app.selected_ids.contains("conv-alpha"));
+    assert_eq!(app.current_conversation().unwrap().id, "conv-alpha");
+
+    app.search_query = "beta".to_string();
+    app.apply_filter();
+    let cur = app.current_conversation().unwrap();
+    assert_eq!(cur.id, "conv-beta");
+    assert!(cur.extended_loaded);
+    assert_eq!(cur.first_prompt.as_deref(), Some("Beta prompt"));
+
+    app.search_query.clear();
+    app.sort_order = SortOrder::Steps;
+    app.apply_filter();
+    assert_eq!(app.current_conversation().unwrap().id, "conv-beta");
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

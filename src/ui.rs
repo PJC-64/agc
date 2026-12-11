@@ -80,22 +80,21 @@ impl AGCApp {
     }
 
     pub fn load_data(&mut self) {
-        if let Ok(convs) = self.storage.list_conversations() {
-            self.conversations = convs;
+        match self.storage.list_conversations() {
+            Ok(convs) => {
+                self.conversations = convs;
+            }
+            Err(e) => {
+                self.status_message = format!("DB error: {e}");
+            }
         }
         let valid_ids: HashSet<&str> = self.conversations.iter().map(|c| c.id.as_str()).collect();
         self.selected_ids
             .retain(|id| valid_ids.contains(id.as_str()));
         self.apply_filter();
-        if !self.filtered_indices.is_empty() {
-            self.cursor_idx = self.cursor_idx.min(self.filtered_indices.len() - 1);
-            let real_idx = self.filtered_indices[self.cursor_idx];
-            self.storage
-                .load_extended_summary(&mut self.conversations[real_idx]);
-        } else {
+        if self.filtered_indices.is_empty() {
             self.cursor_idx = 0;
         }
-        self.details_scroll = 0;
     }
 
     pub fn apply_filter(&mut self) {
@@ -139,6 +138,12 @@ impl AGCApp {
                 0
             };
         }
+
+        if let Some(&real_idx) = self.filtered_indices.get(self.cursor_idx) {
+            self.storage
+                .load_extended_summary(&mut self.conversations[real_idx]);
+        }
+        self.details_scroll = 0;
     }
 
     pub fn current_conversation(&self) -> Option<&Conversation> {
@@ -158,10 +163,12 @@ impl AGCApp {
         let mut terminal = Terminal::new(backend)?;
 
         self.load_data();
-        self.status_message = format!(
-            "Ready. {} conversation(s) loaded.",
-            self.filtered_indices.len()
-        );
+        if self.status_message.is_empty() {
+            self.status_message = format!(
+                "Ready. {} conversation(s) loaded.",
+                self.filtered_indices.len()
+            );
+        }
 
         let res = self.run_event_loop(&mut terminal);
 
@@ -174,219 +181,225 @@ impl AGCApp {
     }
 
     fn run_event_loop(&mut self, terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
+        let mut dirty = true;
         loop {
-            terminal.draw(|f| self.draw(f))?;
+            if dirty {
+                terminal.draw(|f| self.draw(f))?;
+                dirty = false;
+            }
 
             if event::poll(Duration::from_millis(100))? {
-                if let Event::Key(key) = event::read()? {
-                    if key.kind != KeyEventKind::Press {
-                        continue;
+                match event::read()? {
+                    Event::Resize(_, _) => {
+                        dirty = true;
                     }
-
-                    match self.view_mode {
-                        ViewMode::Main => match key.code {
-                            KeyCode::Char('q') | KeyCode::Esc => break,
-                            KeyCode::Up | KeyCode::Char('k') => self.move_cursor(-1),
-                            KeyCode::Down | KeyCode::Char('j') => self.move_cursor(1),
-                            KeyCode::PageUp => self.move_cursor(-10),
-                            KeyCode::PageDown => self.move_cursor(10),
-                            KeyCode::Home | KeyCode::Char('g') => self.move_cursor(-999999),
-                            KeyCode::End | KeyCode::Char('G') => self.move_cursor(999999),
-                            KeyCode::Char(' ') => self.toggle_selection(),
-                            KeyCode::Char('a') => self.toggle_select_all(),
-                            KeyCode::Char('c') => {
-                                self.selected_ids.clear();
-                                self.status_message = "Cleared all selections.".to_string();
-                            }
-                            KeyCode::Enter | KeyCode::Char('e') => {
-                                if let Some(c) = self.current_conversation() {
-                                    if c.is_active {
-                                        self.view_mode =
-                                            ViewMode::OpenConfirm { from_viewer: false };
-                                    } else {
-                                        self.execute_active_conversation(terminal)?;
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        dirty = true;
+                        match self.view_mode {
+                            ViewMode::Main => match key.code {
+                                KeyCode::Char('q') | KeyCode::Esc => break,
+                                KeyCode::Up | KeyCode::Char('k') => self.move_cursor(-1),
+                                KeyCode::Down | KeyCode::Char('j') => self.move_cursor(1),
+                                KeyCode::PageUp => self.move_cursor(-10),
+                                KeyCode::PageDown => self.move_cursor(10),
+                                KeyCode::Home | KeyCode::Char('g') => self.move_cursor(-999999),
+                                KeyCode::End | KeyCode::Char('G') => self.move_cursor(999999),
+                                KeyCode::Char(' ') => self.toggle_selection(),
+                                KeyCode::Char('a') => self.toggle_select_all(),
+                                KeyCode::Char('c') => {
+                                    self.selected_ids.clear();
+                                    self.status_message = "Cleared all selections.".to_string();
+                                }
+                                KeyCode::Enter | KeyCode::Char('e') => {
+                                    if let Some(c) = self.current_conversation() {
+                                        if c.is_active {
+                                            self.view_mode =
+                                                ViewMode::OpenConfirm { from_viewer: false };
+                                        } else {
+                                            self.execute_active_conversation(terminal)?;
+                                        }
                                     }
                                 }
-                            }
-                            KeyCode::Char('v') => self.open_transcript_viewer(),
-                            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                                self.details_scroll = self.details_scroll.saturating_sub(4);
-                            }
-                            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                                self.details_scroll = self.details_scroll.saturating_add(4);
-                            }
-                            KeyCode::Char('d') | KeyCode::Delete => {
-                                if !self.filtered_indices.is_empty() {
-                                    self.view_mode = ViewMode::DeleteConfirm;
+                                KeyCode::Char('v') => self.open_transcript_viewer(),
+                                KeyCode::Char('u')
+                                    if key.modifiers.contains(KeyModifiers::CONTROL) =>
+                                {
+                                    self.details_scroll = self.details_scroll.saturating_sub(4);
                                 }
-                            }
-                            KeyCode::Char('s') => {
-                                self.show_subagents = !self.show_subagents;
-                                self.apply_filter();
-                                let state = if self.show_subagents {
-                                    "visible"
-                                } else {
-                                    "hidden"
-                                };
-                                self.status_message = format!(
-                                    "Subagent sessions {state} ({} shown).",
-                                    self.filtered_indices.len()
-                                );
-                            }
-                            KeyCode::Char('/') => {
-                                self.search_buffer = self.search_query.clone();
-                                self.view_mode = ViewMode::SearchInput;
-                            }
-                            KeyCode::Char('o') => {
-                                self.sort_order = self.sort_order.next();
-                                self.cursor_idx = 0;
-                                self.table_scroll = 0;
-                                self.apply_filter();
-                                if let Some(&real_idx) = self.filtered_indices.first() {
-                                    self.storage
-                                        .load_extended_summary(&mut self.conversations[real_idx]);
+                                KeyCode::Char('d')
+                                    if key.modifiers.contains(KeyModifiers::CONTROL) =>
+                                {
+                                    self.details_scroll = self.details_scroll.saturating_add(4);
                                 }
-                                self.details_scroll = 0;
-                                self.status_message =
-                                    format!("Sorted by {}.", self.sort_order.label());
-                            }
-                            KeyCode::Char('r') => {
-                                self.load_data();
-                                self.status_message = format!(
-                                    "Refreshed. {} conversation(s) found.",
-                                    self.filtered_indices.len()
-                                );
-                            }
-                            KeyCode::Char('J') => {
-                                self.details_scroll = self.details_scroll.saturating_add(2);
-                            }
-                            KeyCode::Char('K') => {
-                                self.details_scroll = self.details_scroll.saturating_sub(2);
-                            }
-                            _ => {}
-                        },
-                        ViewMode::Viewer => match key.code {
-                            KeyCode::Char('q') | KeyCode::Esc => {
-                                self.view_mode = ViewMode::Main;
-                            }
-                            KeyCode::Up | KeyCode::Char('k') => {
-                                self.viewer_scroll = self.viewer_scroll.saturating_sub(1);
-                            }
-                            KeyCode::Down | KeyCode::Char('j') => {
-                                self.viewer_scroll = self
-                                    .viewer_scroll
-                                    .saturating_add(1)
-                                    .min(self.viewer_max_scroll);
-                            }
-                            KeyCode::PageUp => {
-                                self.viewer_scroll = self.viewer_scroll.saturating_sub(15);
-                            }
-                            KeyCode::PageDown => {
-                                self.viewer_scroll = self
-                                    .viewer_scroll
-                                    .saturating_add(15)
-                                    .min(self.viewer_max_scroll);
-                            }
-                            KeyCode::Home | KeyCode::Char('g') => {
-                                self.viewer_scroll = 0;
-                            }
-                            KeyCode::End | KeyCode::Char('G') => {
-                                self.viewer_scroll = self.viewer_max_scroll;
-                            }
-                            KeyCode::Enter | KeyCode::Char('e') => {
-                                if let Some(c) = self.current_conversation() {
-                                    if c.is_active {
-                                        self.view_mode =
-                                            ViewMode::OpenConfirm { from_viewer: true };
+                                KeyCode::Char('d') | KeyCode::Delete => {
+                                    if !self.filtered_indices.is_empty() {
+                                        self.view_mode = ViewMode::DeleteConfirm;
+                                    }
+                                }
+                                KeyCode::Char('s') => {
+                                    self.show_subagents = !self.show_subagents;
+                                    self.apply_filter();
+                                    let state = if self.show_subagents {
+                                        "visible"
                                     } else {
-                                        self.execute_active_conversation(terminal)?;
+                                        "hidden"
+                                    };
+                                    self.status_message = format!(
+                                        "Subagent sessions {state} ({} shown).",
+                                        self.filtered_indices.len()
+                                    );
+                                }
+                                KeyCode::Char('/') => {
+                                    self.search_buffer = self.search_query.clone();
+                                    self.view_mode = ViewMode::SearchInput;
+                                }
+                                KeyCode::Char('o') => {
+                                    self.sort_order = self.sort_order.next();
+                                    self.cursor_idx = 0;
+                                    self.table_scroll = 0;
+                                    self.apply_filter();
+                                    self.status_message =
+                                        format!("Sorted by {}.", self.sort_order.label());
+                                }
+                                KeyCode::Char('r') => {
+                                    self.load_data();
+                                    self.status_message = format!(
+                                        "Refreshed. {} conversation(s) found.",
+                                        self.filtered_indices.len()
+                                    );
+                                }
+                                KeyCode::Char('J') => {
+                                    self.details_scroll = self.details_scroll.saturating_add(2);
+                                }
+                                KeyCode::Char('K') => {
+                                    self.details_scroll = self.details_scroll.saturating_sub(2);
+                                }
+                                _ => {}
+                            },
+                            ViewMode::Viewer => match key.code {
+                                KeyCode::Char('q') | KeyCode::Esc => {
+                                    self.view_mode = ViewMode::Main;
+                                }
+                                KeyCode::Up | KeyCode::Char('k') => {
+                                    self.viewer_scroll = self.viewer_scroll.saturating_sub(1);
+                                }
+                                KeyCode::Down | KeyCode::Char('j') => {
+                                    self.viewer_scroll = self
+                                        .viewer_scroll
+                                        .saturating_add(1)
+                                        .min(self.viewer_max_scroll);
+                                }
+                                KeyCode::PageUp => {
+                                    self.viewer_scroll = self.viewer_scroll.saturating_sub(15);
+                                }
+                                KeyCode::PageDown => {
+                                    self.viewer_scroll = self
+                                        .viewer_scroll
+                                        .saturating_add(15)
+                                        .min(self.viewer_max_scroll);
+                                }
+                                KeyCode::Home | KeyCode::Char('g') => {
+                                    self.viewer_scroll = 0;
+                                }
+                                KeyCode::End | KeyCode::Char('G') => {
+                                    self.viewer_scroll = self.viewer_max_scroll;
+                                }
+                                KeyCode::Enter | KeyCode::Char('e') => {
+                                    if let Some(c) = self.current_conversation() {
+                                        if c.is_active {
+                                            self.view_mode =
+                                                ViewMode::OpenConfirm { from_viewer: true };
+                                        } else {
+                                            self.execute_active_conversation(terminal)?;
+                                            if let Some(c) = self.current_conversation() {
+                                                self.viewer_turns =
+                                                    self.storage.get_transcript_turns(&c.id, 500);
+                                                self.build_viewer_lines();
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            },
+                            ViewMode::DeleteConfirm => match key.code {
+                                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                                    self.perform_deletion();
+                                    self.view_mode = ViewMode::Main;
+                                }
+                                KeyCode::Char('n')
+                                | KeyCode::Char('N')
+                                | KeyCode::Esc
+                                | KeyCode::Char('q') => {
+                                    self.status_message = "Deletion cancelled.".to_string();
+                                    self.view_mode = ViewMode::Main;
+                                }
+                                _ => {}
+                            },
+                            ViewMode::OpenConfirm { from_viewer } => match key.code {
+                                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                                    self.execute_active_conversation(terminal)?;
+                                    if from_viewer {
                                         if let Some(c) = self.current_conversation() {
                                             self.viewer_turns =
                                                 self.storage.get_transcript_turns(&c.id, 500);
                                             self.build_viewer_lines();
                                         }
+                                        self.view_mode = ViewMode::Viewer;
+                                    } else {
+                                        self.view_mode = ViewMode::Main;
                                     }
                                 }
-                            }
-                            _ => {}
-                        },
-                        ViewMode::DeleteConfirm => match key.code {
-                            KeyCode::Char('y') | KeyCode::Char('Y') => {
-                                self.perform_deletion();
-                                self.view_mode = ViewMode::Main;
-                            }
-                            KeyCode::Char('n')
-                            | KeyCode::Char('N')
-                            | KeyCode::Esc
-                            | KeyCode::Char('q') => {
-                                self.status_message = "Deletion cancelled.".to_string();
-                                self.view_mode = ViewMode::Main;
-                            }
-                            _ => {}
-                        },
-                        ViewMode::OpenConfirm { from_viewer } => match key.code {
-                            KeyCode::Char('y') | KeyCode::Char('Y') => {
-                                self.execute_active_conversation(terminal)?;
-                                if from_viewer {
-                                    if let Some(c) = self.current_conversation() {
-                                        self.viewer_turns =
-                                            self.storage.get_transcript_turns(&c.id, 500);
-                                        self.build_viewer_lines();
-                                    }
-                                    self.view_mode = ViewMode::Viewer;
-                                } else {
+                                KeyCode::Char('n')
+                                | KeyCode::Char('N')
+                                | KeyCode::Esc
+                                | KeyCode::Char('q') => {
+                                    self.status_message =
+                                        "Resume cancelled (session already open).".to_string();
+                                    self.view_mode = if from_viewer {
+                                        ViewMode::Viewer
+                                    } else {
+                                        ViewMode::Main
+                                    };
+                                }
+                                _ => {}
+                            },
+                            ViewMode::SearchInput => match key.code {
+                                KeyCode::Enter => {
+                                    self.search_query = self.search_buffer.clone();
+                                    self.apply_filter();
+                                    self.status_message = if !self.search_query.is_empty() {
+                                        format!(
+                                            "Filter: '{}' ({} matching)",
+                                            self.search_query,
+                                            self.filtered_indices.len()
+                                        )
+                                    } else {
+                                        "Filter cleared.".to_string()
+                                    };
                                     self.view_mode = ViewMode::Main;
                                 }
-                            }
-                            KeyCode::Char('n')
-                            | KeyCode::Char('N')
-                            | KeyCode::Esc
-                            | KeyCode::Char('q') => {
-                                self.status_message =
-                                    "Resume cancelled (session already open).".to_string();
-                                self.view_mode = if from_viewer {
-                                    ViewMode::Viewer
-                                } else {
-                                    ViewMode::Main
-                                };
-                            }
-                            _ => {}
-                        },
-                        ViewMode::SearchInput => match key.code {
-                            KeyCode::Enter => {
-                                self.search_query = self.search_buffer.clone();
-                                self.apply_filter();
-                                self.status_message = if !self.search_query.is_empty() {
-                                    format!(
-                                        "Filter: '{}' ({} matching)",
-                                        self.search_query,
-                                        self.filtered_indices.len()
-                                    )
-                                } else {
-                                    "Filter cleared.".to_string()
-                                };
-                                self.view_mode = ViewMode::Main;
-                            }
-                            KeyCode::Esc => {
-                                self.search_buffer.clear();
-                                self.search_query.clear();
-                                self.apply_filter();
-                                self.status_message = "Search cleared.".to_string();
-                                self.view_mode = ViewMode::Main;
-                            }
-                            KeyCode::Backspace => {
-                                self.search_buffer.pop();
-                                self.search_query = self.search_buffer.clone();
-                                self.apply_filter();
-                            }
-                            KeyCode::Char(c) => {
-                                self.search_buffer.push(c);
-                                self.search_query = self.search_buffer.clone();
-                                self.apply_filter();
-                            }
-                            _ => {}
-                        },
+                                KeyCode::Esc => {
+                                    self.search_buffer.clear();
+                                    self.search_query.clear();
+                                    self.apply_filter();
+                                    self.status_message = "Search cleared.".to_string();
+                                    self.view_mode = ViewMode::Main;
+                                }
+                                KeyCode::Backspace => {
+                                    self.search_buffer.pop();
+                                    self.search_query = self.search_buffer.clone();
+                                    self.apply_filter();
+                                }
+                                KeyCode::Char(c) => {
+                                    self.search_buffer.push(c);
+                                    self.search_query = self.search_buffer.clone();
+                                    self.apply_filter();
+                                }
+                                _ => {}
+                            },
+                        }
                     }
+                    _ => {}
                 }
             }
         }
@@ -887,50 +900,46 @@ impl AGCApp {
         let status = Paragraph::new(status_text).style(status_style);
         f.render_widget(status, chunks[4]);
 
-        // 6. Shortcuts Footer
+        // 6. Shortcuts Footer (fits within 80 columns)
         let sub_text = if self.show_subagents {
-            "s: Hide Sub"
+            "s:Hide"
         } else {
-            "s: Subagents"
+            "s:Sub"
         };
         let footer_line = Line::from(vec![
             Span::styled(
-                " [↵/e] Run ",
+                " [↵] Run",
                 Style::default()
                     .bg(Color::Blue)
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                " [v] View ",
+                " [v] View",
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(
-                " [Space] Select ",
+                " [␣] Sel",
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(
-                " [a] All ",
+                " [a] All",
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(
-                " [d] Delete ",
+                " [d] Del",
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(
-                format!(" [{sub_text}] "),
+                format!(" [{sub_text}]"),
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(
-                " [o: Sort] ",
+                " [o] Sort",
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(
-                " [/] Find ",
-                Style::default().bg(Color::Blue).fg(Color::White),
-            ),
-            Span::styled(
-                " [J/K] Scroll Det ",
+                " [/] Find",
                 Style::default().bg(Color::Blue).fg(Color::White),
             ),
             Span::styled(

@@ -52,85 +52,79 @@ impl AntigravityStorage {
 
         // 1. Read from SQLite summaries database
         if self.db_path.is_file() {
-            if let Ok(conn) = Connection::open_with_flags(
+            let conn = Connection::open_with_flags(
                 &self.db_path,
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-            ) {
-                let _ = conn.busy_timeout(Duration::from_secs(3));
-                let query = "
-                    SELECT 
-                        conversation_id, title, preview, step_count, last_modified_time,
-                        workspace_uris, status, source, project_id, agent_name,
-                        parent_conversation_id, nesting_depth
-                    FROM conversation_summaries
-                    ORDER BY last_modified_time DESC;
-                ";
-                if let Ok(mut stmt) = conn.prepare(query) {
-                    let rows = stmt.query_map([], |row| {
-                        let cid: String = row.get(0)?;
-                        let title: Option<String> = row.get(1)?;
-                        let preview: Option<String> = row.get(2)?;
-                        let steps: Option<i64> = row.get(3)?;
-                        let last_mod_str: Option<String> = row.get(4)?;
-                        let ws_json: Option<String> = row.get(5)?;
-                        let status: Option<String> = row.get(6)?;
-                        let source: Option<String> = row.get(7)?;
-                        let proj: Option<String> = row.get(8)?;
-                        let agent: Option<String> = row.get(9)?;
-                        let parent: Option<String> = row.get(10)?;
-                        let depth: Option<i64> = row.get(11)?;
+            )?;
+            let _ = conn.busy_timeout(Duration::from_secs(3));
+            let query = "
+                SELECT 
+                    conversation_id, title, preview, step_count, last_modified_time,
+                    workspace_uris, status, source, project_id, agent_name,
+                    parent_conversation_id, nesting_depth
+                FROM conversation_summaries
+                ORDER BY last_modified_time DESC;
+            ";
+            let mut stmt = conn.prepare(query)?;
+            let rows = stmt.query_map([], |row| {
+                let cid: String = row.get(0)?;
+                let title: Option<String> = row.get(1)?;
+                let preview: Option<String> = row.get(2)?;
+                let steps: Option<i64> = row.get(3)?;
+                let last_mod_str: Option<String> = row.get(4)?;
+                let ws_json: Option<String> = row.get(5)?;
+                let status: Option<String> = row.get(6)?;
+                let source: Option<String> = row.get(7)?;
+                let proj: Option<String> = row.get(8)?;
+                let agent: Option<String> = row.get(9)?;
+                let parent: Option<String> = row.get(10)?;
+                let depth: Option<i64> = row.get(11)?;
 
-                        let last_mod = last_mod_str.and_then(|s| {
-                            DateTime::parse_from_rfc3339(&s)
-                                .map(|dt| dt.with_timezone(&Utc))
-                                .or_else(|_| {
-                                    chrono::NaiveDateTime::parse_from_str(
-                                        &s,
-                                        "%Y-%m-%d %H:%M:%S%.f%:z",
-                                    )
-                                    .map(|ndt| ndt.and_utc())
-                                })
-                                .ok()
-                        });
-
-                        let mut ws_list = Vec::new();
-                        if let Some(json_str) = ws_json {
-                            if let Ok(parsed) = serde_json::from_str::<Vec<String>>(&json_str) {
-                                ws_list = parsed;
-                            } else if !json_str.is_empty() {
-                                ws_list.push(json_str);
-                            }
-                        }
-
-                        Ok(Conversation {
-                            id: cid,
-                            title: title.unwrap_or_default(),
-                            preview: preview.unwrap_or_default(),
-                            step_count: steps.unwrap_or(0),
-                            last_modified: last_mod,
-                            workspace_uris: ws_list,
-                            status: status.unwrap_or_default(),
-                            source: source.unwrap_or_default(),
-                            project_id: proj.unwrap_or_default(),
-                            agent_name: agent.unwrap_or_default(),
-                            parent_id: parent.unwrap_or_default(),
-                            nesting_depth: depth.unwrap_or(0),
-                            first_prompt: None,
-                            last_prompt: None,
-                            last_response: None,
-                            artifacts: Vec::new(),
-                            extended_loaded: false,
-                            is_active: false,
-                            disk_bytes: 0,
+                let last_mod = last_mod_str.and_then(|s| {
+                    DateTime::parse_from_rfc3339(&s)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .or_else(|_| {
+                            chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S%.f%:z")
+                                .map(|ndt| ndt.and_utc())
                         })
-                    });
+                        .ok()
+                });
 
-                    if let Ok(mapped) = rows {
-                        for c in mapped.flatten() {
-                            conv_map.insert(c.id.clone(), c);
-                        }
+                let mut ws_list = Vec::new();
+                if let Some(json_str) = ws_json {
+                    if let Ok(parsed) = serde_json::from_str::<Vec<String>>(&json_str) {
+                        ws_list = parsed;
+                    } else if !json_str.is_empty() {
+                        ws_list.push(json_str);
                     }
                 }
+
+                Ok(Conversation {
+                    id: cid,
+                    title: title.unwrap_or_default(),
+                    preview: preview.unwrap_or_default(),
+                    step_count: steps.unwrap_or(0),
+                    last_modified: last_mod,
+                    workspace_uris: ws_list,
+                    status: status.unwrap_or_default(),
+                    source: source.unwrap_or_default(),
+                    project_id: proj.unwrap_or_default(),
+                    agent_name: agent.unwrap_or_default(),
+                    parent_id: parent.unwrap_or_default(),
+                    nesting_depth: depth.unwrap_or(0),
+                    first_prompt: None,
+                    last_prompt: None,
+                    last_response: None,
+                    artifacts: Vec::new(),
+                    extended_loaded: false,
+                    is_active: false,
+                    disk_bytes: 0,
+                })
+            })?;
+
+            for c in rows {
+                let c = c?;
+                conv_map.insert(c.id.clone(), c);
             }
         }
 
