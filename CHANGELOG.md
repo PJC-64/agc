@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.1] - 2026-12-11
+
+### Fixed
+- Load extended summary details and reset details scroll inside `AGCApp::apply_filter()` so filtering (`/`, `s`) updates the Details pane immediately.
+- Added open-session confirmation prompt to `agc --exec <id>` (respecting `-y`/`--yes`), matching TUI `Enter`/`e` behavior.
+- Surface SQLite open/query errors in `list_conversations()` and TUI status bar instead of silently ignoring them.
+- Shortened TUI footer labels to fit within 80 columns without clipping `[q] Quit` or `[/] Find`.
+- Removed duplicate `CliSort` enum by deriving `clap::ValueEnum` directly on `SortOrder`.
+- Added `dirty` redraw tracking in `run_event_loop` to avoid redundant redraws and `viewer_lines` clones while idle.
+- Added integration tests for corrupt DB error surfacing and `AGCApp` filter/extended-summary/selection-pruning state.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

@@ -1,5 +1,5 @@
 use anyhow::Result;
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::process::Command;
@@ -7,23 +7,6 @@ use std::process::Command;
 use crate::model::{format_bytes, truncate_chars, SortOrder};
 use crate::storage::{find_antigravity_executable, AntigravityStorage};
 use crate::ui::AGCApp;
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum CliSort {
-    Recent,
-    Size,
-    Steps,
-}
-
-impl From<CliSort> for SortOrder {
-    fn from(s: CliSort) -> Self {
-        match s {
-            CliSort::Recent => SortOrder::Recent,
-            CliSort::Size => SortOrder::Size,
-            CliSort::Steps => SortOrder::Steps,
-        }
-    }
-}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -78,8 +61,8 @@ pub struct CliArgs {
     pub data_dir: Option<PathBuf>,
 
     /// Sort order for conversations (recent, size, steps)
-    #[arg(long = "sort", value_enum, default_value_t = CliSort::Recent)]
-    pub sort: CliSort,
+    #[arg(long = "sort", value_enum, default_value_t = SortOrder::Recent)]
+    pub sort: SortOrder,
 }
 
 pub fn run_cli() -> Result<()> {
@@ -92,7 +75,7 @@ pub fn run_cli() -> Result<()> {
         if !args.include_subagents {
             convs.retain(|c| !c.is_subagent());
         }
-        match SortOrder::from(args.sort) {
+        match args.sort {
             SortOrder::Recent => convs.sort_by_key(|c| Reverse(c.last_modified)),
             SortOrder::Size => convs.sort_by_key(|c| Reverse(c.disk_bytes)),
             SortOrder::Steps => convs.sort_by_key(|c| Reverse(c.step_count)),
@@ -198,6 +181,19 @@ pub fn run_cli() -> Result<()> {
             .map(|c| c.id.clone())
             .unwrap_or_else(|| cid.clone());
 
+        if !args.yes && storage.is_conversation_active(&full_id) {
+            println!("Warning: Conversation {full_id} is currently open in another shell.");
+            print!("Resume anyway? [y/N]: ");
+            std::io::Write::flush(&mut std::io::stdout())?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let ans = line.trim().to_lowercase();
+            if ans != "y" && ans != "yes" {
+                println!("Aborted.");
+                return Ok(());
+            }
+        }
+
         let exe = find_antigravity_executable();
         println!("Running: {} --conversation {}", exe.display(), full_id);
         let status = Command::new(exe)
@@ -253,7 +249,7 @@ pub fn run_cli() -> Result<()> {
     // 5. Interactive TUI
     let mut app = AGCApp::new(storage);
     app.show_subagents = args.include_subagents;
-    app.sort_order = args.sort.into();
+    app.sort_order = args.sort;
     app.run()?;
 
     Ok(())
